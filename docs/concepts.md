@@ -63,7 +63,7 @@ names what it must not hold.
   and labels; it keeps no text of a prompt, a file, an instruction, a command or an
   output.
 - avoid: snapshot, backup, sync, import.
-- home: none yet.
+- home: the type `Watermark`.
 - operations: none yet.
 - accept `run.catch-up`: run A reads a transcript of three settled lines from offset 0
   to its end; two settled lines are appended; run B reads it from A's stop offset to its

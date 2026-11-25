@@ -1,10 +1,15 @@
 """Synthetic records and transcripts, written into a Claude directory under a test's own path."""
 
 import json
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
+
+from claude_analytics import run, store
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    import duckdb
 
 # A record's defaults; any other key that a builder is given goes to the record's top level.
 DEFAULTS = {
@@ -64,10 +69,28 @@ def result(tool_id: str, *, at: str = "10:00", error: bool = False, **top: objec
     } | top
 
 
+def lines(*records: dict) -> str:
+    """Write records as compact JSON lines, as Claude Code writes them."""
+    return "".join(json.dumps(record, separators=(",", ":")) + "\n" for record in records)
+
+
 def write(claude: Path, relative: str, *records: dict) -> Path:
-    """Write records as the compact JSON lines of a transcript, as Claude Code writes them."""
+    """Write records as the lines of a transcript under a Claude directory's projects."""
     path = claude / "projects" / relative
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = (json.dumps(record, separators=(",", ":")) + "\n" for record in records)
-    path.write_text("".join(lines), encoding="utf-8")
+    path.write_text(lines(*records), encoding="utf-8")
     return path
+
+
+def collect(claude: Path, data: Path, *, later: int = 0, settle: float = 0) -> dict:
+    """Make a run `later` seconds from now, files idle after `settle` seconds; its manifest."""
+    moment = datetime.now(UTC) + timedelta(seconds=later)
+    return run.collect(claude, data, settle=settle, now=moment)[1]
+
+
+def stored(tmp_path: Path, *transcripts: tuple[str, list[dict]]) -> duckdb.DuckDBPyConnection:
+    """Write transcripts under a test's path, make a run of them, and open its store in UTC."""
+    for relative, records in transcripts:
+        write(tmp_path / "claude", relative, *records)
+    collect(tmp_path / "claude", tmp_path / "data")
+    return store.connect(tmp_path / "data", zone="UTC")
