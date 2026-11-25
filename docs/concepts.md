@@ -103,7 +103,7 @@ names what it must not hold.
 - not: a transcript, since a session's threads are in several; the desktop app's
   `local_` id.
 - avoid: chat, workspace; conversation, for a thread.
-- home: none yet.
+- home: the views `sessions` and `session_starts`.
 - operations: none yet.
 - accept `project.worktree`: first record's working directory
   `/r/app/.worktree/001-first`: project `/r/app`.
@@ -134,7 +134,7 @@ names what it must not hold.
 - part, sequence: the order of the thread's requests, by the time of their responses.
 - not: a transcript; a session.
 - avoid: agent, for a thread; subagent; sidechain; conversation.
-- home: none yet.
+- home: the view `threads`.
 - operations: none yet.
 - accept `thread.main`: records with no agent id in `s`'s transcript: thread `(s, )`,
   kind `main`.
@@ -170,7 +170,7 @@ names what it must not hold.
 - not: a turn; a message; a call; an `api-request` record; an API error's record, which
   Claude Code writes as a response of the model `<synthetic>` and is no request.
 - avoid: message, prompt, query, completion; call, for a request.
-- home: none yet.
+- home: the views `counted_responses` and `requests`.
 - operations: none yet.
 - accept `request.counted-once`: records of one response, message id `msg_1`, with
   output 8, 8 and 456, the last giving a stop reason: one request, output 456.
@@ -212,7 +212,7 @@ names what it must not hold.
   call that starts work in the background, such as an agent's, its launch.
 - not: a request, which may hold several calls; a hook's run.
 - avoid: invocation, function call; tool use, for the whole call.
-- home: none yet.
+- home: the view `calls`.
 - operations: none yet.
 - accept `call.mcp`: tool `mcp__plugin_codegraph_codegraph__codegraph_explore`: server
   `mcp:plugin_codegraph_codegraph`.
@@ -239,7 +239,7 @@ names what it must not hold.
 - not: what the person pays: a subscription's allowance is not priced per token, and
   spend compares requests at list price.
 - avoid: cost, alone; bill; usage, for spend.
-- home: none yet.
+- home: the type `Price`.
 - operations: none yet.
 - accept `spend.read`: one million cache-read tokens on `claude-opus-5-5` at standard
   speed: spend $0.20.
@@ -254,17 +254,17 @@ names what it must not hold.
 
 | Term | Definition | Home |
 |---|---|---|
-| store | the union of the facts of the runs of a data directory, each fact counted once: of the rows that one transcript gave one identity, the latest run's | |
-| spend | a request's usage times its model's prices, twice that at fast speed; unknown without a price; at least the input's part when its output is unknown; a sum over requests with some unknown is at least the known part, and says how many requests it lacks | |
-| language | of a request, the language of the last file that a call of its thread named before it, by the file's extension, from a table that names Markdown and Org as languages too; a file whose extension the table lacks leaves the language as it was; `none` before any | |
-| start-up | an agent thread's first request's cache writes: the price of starting an agent of its type | |
-| pause | the time between a request's time and that of the previous request of its thread | |
-| rewrite | in a request after a pause longer than its writes' lifetime, 5 minutes or 1 hour, the tokens it writes beyond its input's growth since the previous request | |
-| replay | a thread's cache spend computed again as if all its writes had one lifetime: a request whose pause is shorter than the lifetime reads the smaller of its own input total and the previous request's, and writes the rest; the thread's first request, and any after a longer pause, writes its whole input total | |
-| saving | spend that a named change would have avoided, with the rule it applies: one lifetime for all writes, the actual cache spend less the cheaper replay; another model for an agent type, its spend less the same usage at that model's prices, quality not assessed | |
-| session length | a session's requests, the time from its first to its last request, and its largest input total | |
-| span | the times of the first and last requests that the store holds, and the runs that read them | |
-| day, hour, weekday | of a request's time, in the time zone the command is given, the machine's by default | |
+| store | the union of the facts of the runs of a data directory, each fact counted once: of the rows that one transcript gave one identity, the latest run's | the views `stored_responses`, `stored_call_uses`, `stored_call_results`, `stored_threads` and `stored_titles` |
+| spend | a request's usage times its model's prices, twice that at fast speed; unknown without a price; at least the input's part when its output is unknown; a sum over requests with some unknown is at least the known part, and says how many requests it lacks | the view `spend` |
+| language | of a request, the language of the last file that a call of its thread named before it, by the file's extension, from a table that names Markdown and Org as languages too; a file whose extension the table lacks leaves the language as it was; `none` before any | the view `languages` |
+| start-up | an agent thread's first request's cache writes: the price of starting an agent of its type | the view `start_ups` |
+| pause | the time between a request's time and that of the previous request of its thread | the view `pauses` |
+| rewrite | in a request after a pause longer than its writes' lifetime, 5 minutes or 1 hour, the tokens it writes beyond its input's growth since the previous request | the view `rewrites` |
+| replay | a thread's cache spend computed again as if all its writes had one lifetime: a request whose pause is shorter than the lifetime reads the smaller of its own input total and the previous request's, and writes the rest; the thread's first request, and any after a longer pause, writes its whole input total | the view `replays` |
+| saving | spend that a named change would have avoided, with the rule it applies: one lifetime for all writes, the actual cache spend less the cheaper replay; another model for an agent type, its spend less the same usage at that model's prices, quality not assessed | the view `savings` |
+| session length | a session's requests, the time from its first to its last request, and its largest input total | the view `session_lengths` |
+| span | the times of the first and last requests that the store holds, and the runs that read them | the view `span` |
+| day, hour, weekday | of a request's time, in the time zone the command is given, the machine's by default | the view `calendar` |
 
 - accept `language.last-file`: a thread whose first response reads `src/a.py` and
   whose second runs a command: the first request's language `none`, the second's and
