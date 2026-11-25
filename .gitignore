@@ -1,0 +1,11 @@
+# The plans, their checks and notes, and the roadmap: kept locally, never committed.
+/docs/work/
+
+# Worktrees of plans.
+/.worktree/
+
+# Python's environment and caches.
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
