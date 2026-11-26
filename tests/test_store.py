@@ -284,11 +284,11 @@ def test_fill_window(tmp_path: Path) -> None:
 
 
 def test_fill_unknown_model(tmp_path: Path) -> None:
-    """A model without a context window: its fill unknown, and in no band of fill."""
+    """A model without a context window: its fill unknown, in no band of fill, counted apart."""
     sql = "select fill, (select sum(requests) from bands where scale = 'fill') from requests"
-    assert query(tmp_path, sql, assistant("m1", model="claude-unpriced", input=900_000)) == [
-        (None, 0)
-    ]
+    rows = query(tmp_path, sql, assistant("m1", model="claude-unpriced", input=900_000))
+    [page] = (tmp_path / "data").glob("runs/*/report.html")
+    assert (rows, 'id="fill-unknown">1<' in page.read_text("utf-8")) == ([(None, 0)], True)
 
 
 # The times of the requests of each of the agents `a` and `b`.
