@@ -98,17 +98,18 @@ def test_report_limits(tmp_path: Path) -> None:
         spending("f", 40, "10:00"),
         refusal("u3", "five_hour", "12:00", "15:00"),
     ]
-    full = assistant("x", session="t", read=950_000, at="14:00")
+    full = assistant("x", session="t", read=950_000, at="14:00", stop=None)  # output unknown
     texts = figures(tmp_path, ("-r-app/s.jsonl", records), ("-r-app/t.jsonl", [full]))
     blocked = 12 + 10 + 3  # hours from each first refusal to its reset
     weekly = median((90, 50 + 45 + 5 + 5 + 5))  # what each weekly cycle spent before its hit
-    full_spend = (2 * INPUT + 950_000 * READ + 10 * OUTPUT) / 1e6
+    full_spend = (2 * INPUT + 950_000 * READ) / 1e6
     tiles = ("hits", "time-blocked", "extra-usage", "allowance-five_hour", "allowance-seven_day")
     expected = ["3", f"{blocked:.1f}", "off", "$40.00", f"${weekly:,.2f}"]
     assert [texts[ident] for ident in tiles] == expected
     # At or above 90% of $100: the last three weekly requests, 4 minutes apart.
     assert [texts[f"band-seven_day-90-{m}"] for m in MEASURES] == ["3", "$15.00", "0.2", "1"]
-    assert [texts[f"band-fill-90-{m}"] for m in MEASURES] == ["1", f"${full_spend:.2f}", "0.0", "1"]
+    filled = ["1", f"at least ${full_spend:.2f}", "0.0", "1"]
+    assert [texts[f"band-fill-90-{m}"] for m in MEASURES] == filled
 
 
 def test_allowance_none(tmp_path: Path) -> None:
