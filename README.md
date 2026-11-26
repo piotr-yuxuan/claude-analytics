@@ -22,11 +22,17 @@ reads Claude Code's directory (`--claude-dir`, else `$CLAUDE_CONFIG_DIR`, else
 before it had not, and only settled lines: those up to a transcript's last `api-request`
 line, or all of them once the transcript has been left unmodified for ten minutes
 (`--settle MINUTES`). Days and hours are those of the machine's time zone, else of
-`--tz ZONE`.
+`--tz ZONE`. Billing periods begin at midnight on the day of the month that
+`--billing-day DAY` gives, else `$CLAUDE_ANALYTICS_BILLING_DAY`, or on the month's last
+day when it is shorter; without either, the report shows none.
 
 A run's folder holds its facts, one Parquet file per table; its `manifest.json`, which
 says where it began and stopped reading each transcript; and `report.html`, the summary:
-spend at list price and the savings that usage shows, spend by day and by every
+spend at list price and the savings that usage shows; how close the account came to its
+usage limits, from the refusals that the transcripts record: each limit's hits, the time
+they blocked by month, billing period, week, cycle and day, the extra usage that refusals
+state, and each limit's allowance with the work done at each share of it, both
+estimated; how full each request's context window was; spend by day and by every
 dimension, how sessions spread by spend and length, and the calls of each server and
 tool.
 
@@ -35,7 +41,7 @@ uv run claude-analytics report
 ```
 
 builds the latest run's report again from the whole store, as after a change of the
-code.
+code, with `--tz` and `--billing-day` as `collect` takes them.
 
 The status is 0 when all went well; 1 when a transcript could not be read, the others
 being read, the manifest naming it and the report's headline counting it; 2 when the
@@ -52,9 +58,12 @@ uv run --group notebook marimo edit notebooks/explore.py
 ```
 
 opens the store of the data directory, `$CLAUDE_ANALYTICS_DATA_DIR` or else as above, in
-marimo: pick a dimension, a measure and a period, keep the values of any dimension and
-the sessions whose spend, requests, minutes or largest input fall within bounds, and read
-the chart and the table that follow.
+marimo: pick a dimension, a measure and a period, keep the values of any dimension, the
+sessions whose spend, requests, minutes or largest input fall within bounds, and the
+requests whose fill or estimated share of a limit is at least a percentage, and read the
+chart and the table that follow; the tables of hits, allowances, bands, time blocked and
+requests of unknown fill come after them. Its billing periods begin on the day that
+`$CLAUDE_ANALYTICS_BILLING_DAY` gives, which the notebook reads alone.
 
 ## Developing
 
