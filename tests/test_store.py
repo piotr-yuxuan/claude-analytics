@@ -117,6 +117,14 @@ def test_spend_unknown_in_total(tmp_path: Path) -> None:
     assert total.select("spend, unpriced").fetchall() == [(pytest.approx(2.0), 1)]
 
 
+def test_estimated_spend_unknown_output(tmp_path: Path) -> None:
+    """Outputs of 1,000 and 3,000 tokens, a third unknown of input total 0: 2,000 tokens at $20."""
+    known = [assistant("m1", input=0, output=1_000), assistant("m2", input=0, output=3_000)]
+    unknown = assistant("m3", input=0, stop=None, at="10:02")
+    sql = "select estimated_spend from estimated_spends where message_id = 'm3'"
+    assert query(tmp_path, sql, *known, unknown) == [(pytest.approx(2_000 * 20 / 1e6),)]
+
+
 def languages(tmp_path: Path, *records: dict) -> list[tuple]:
     """Give the language of each request of a thread, in order."""
     return query(tmp_path, "select message_id, language from requests order by time", *records)

@@ -74,13 +74,10 @@ TOTALS = (
     "sum(cache_write_1h), sum(cache_read), sum(output_tokens), sum(thinking_tokens) "
     "from requests"
 )
-# Requests whose output is unknown: their input's spend, and their output's at the mean of the
-# known outputs of their model.
+# Requests whose output is unknown: their input's spend, and what their estimated spend adds.
 LEFT_OUT = (
-    "with typical as (select model, avg(output_tokens) as output from requests "
-    "where output_known group by model) "
-    "select count(*), sum(r.spend), sum(spend_of(r.model, r.speed, 0, 0, 0, 0, t.output)) "
-    "from requests as r left join typical as t using (model) where not r.output_known"
+    "select count(*), sum(r.spend), sum(e.estimated_spend - r.spend) from requests as r "
+    "join estimated_spends as e using (message_id) where not r.output_known"
 )
 # Spend by day, the days without a request at none.
 DAYS = (

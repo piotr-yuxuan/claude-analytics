@@ -93,6 +93,18 @@ select message_id,
              coalesce(output_tokens, 0)) as spend
 from counted_responses;
 
+-- estimated spend: each request's, its output counted while unknown at the mean known output of
+-- its model, else as none; null without a price.
+create view estimated_spends as
+with typical as (
+    select model, avg(output_tokens) as output from counted_responses where output_known
+    group by model
+)
+select r.message_id, r.time,
+    spend_of(r.model, r.speed, r.input_tokens, r.cache_write_5m, r.cache_write_1h, r.cache_read,
+             coalesce(r.output_tokens, t.output, 0)) as estimated_spend
+from counted_responses as r left join typical as t using (model);
+
 -- language: of the last file with a listed extension that a call of its thread named before it.
 create view languages as
 select r.message_id, coalesce(c.language, 'none') as language
