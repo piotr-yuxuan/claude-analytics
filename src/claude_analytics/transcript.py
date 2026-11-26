@@ -143,23 +143,28 @@ def target(tool_input: object) -> dict[str, object]:
     """Find what a call names: a path, a command's first program, a host, a skill or an agent type.
 
     A command's first program comes past leading `NAME=value` assignments and `cd <dir> &&` or
-    `;`, without its directory; an unclosed quote or a malformed address names nothing.
+    `;`, without its directory; an unclosed quote before it, or a malformed address, names nothing.
     """
     given = mapping(tool_input)
     path = next(filter(None, (text(given.get(key)) for key in FILE_KEYS)), None)
+    command, url, named = text(given.get("command")), text(given.get("url")), None
     if path:
         return {"target": path, "names_file": True}
-    command, url = text(given.get("command")), text(given.get("url"))
-    named = text(given.get("skill")) or text(given.get("subagent_type"))
-    with contextlib.suppress(ValueError):
-        words = shlex.shlex(command or "", posix=True, punctuation_chars=True)
-        for word in words:
-            if word == "cd":
-                next(words, None)
-            elif not ASSIGNMENT.match(word) and word.strip("();&|"):
-                return {"target": word.rsplit("/", 1)[-1] or None, "names_file": False}
-        named = urlsplit(url).hostname if url else named
-    return {"target": None if command else named, "names_file": False}
+    if command:
+        words = shlex.shlex(command, posix=True, punctuation_chars=True)
+        with contextlib.suppress(ValueError):
+            for word in words:
+                if word == "cd":
+                    next(words, None)
+                elif not ASSIGNMENT.match(word) and word.strip("();&|"):
+                    named = word.rsplit("/", 1)[-1] or None
+                    break
+    elif url:
+        with contextlib.suppress(ValueError):
+            named = urlsplit(url).hostname
+    else:
+        named = text(given.get("skill")) or text(given.get("subagent_type"))
+    return {"target": named, "names_file": False}
 
 
 def respond(record: dict, session: str, agent: str) -> tuple[dict, dict, list[dict]]:
