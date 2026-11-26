@@ -217,3 +217,9 @@ create view span as
 select min(time) as first_request, max(time) as last_request, count(distinct run) as runs,
     min(run) as first_run, max(run) as last_run
 from counted_responses;
+
+-- The views that the report and the notebook ask most, computed once for the connection: a
+-- temporary table of each one's name stands for it, and the views over it read the table.
+create temp table requests as from requests;
+create temp table calls as from calls;
+create temp table sessions as from sessions;

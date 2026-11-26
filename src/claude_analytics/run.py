@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from claude_analytics import transcript
+from claude_analytics import report, store, transcript
 from claude_analytics.store import MANIFEST, PARTIAL, run_folders
 
 if TYPE_CHECKING:
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 # The version of the facts that the code writes: a run of another version reads all again.
 FACTS_VERSION = 1
 FINGERPRINT = 4096
+REPORT = "report.html"
 
 
 class Watermark(NamedTuple):
@@ -115,5 +116,15 @@ def collect(
             "added": {table: len(rows) for table, rows in tables.items()},
         }
         (partial / MANIFEST).write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+        with store.connect(data, making=partial, zone=zone) as connection:
+            (partial / REPORT).write_text(report.render(connection), encoding="utf-8")
         partial.rename(folder)
     return folder, manifest
+
+
+def rebuild(data: Path, *, zone: str | None = None) -> Path:
+    """Build the latest run's report again from the whole store, as after a change of the code."""
+    with locked(data), store.connect(data, zone=zone) as connection:
+        latest = run_folders(data)[-1]
+        (latest / REPORT).write_text(report.render(connection), encoding="utf-8")
+    return latest
