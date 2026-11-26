@@ -47,6 +47,10 @@ create view stored_titles as
 select * from facts_titles
 qualify row_number() over (partition by path, byte_offset order by run desc) = 1;
 
+create view stored_refusals as
+select * from facts_refusals
+qualify row_number() over (partition by path, uuid order by run desc) = 1;
+
 -- Session: the times of the first and last records that name it, and its project, the working
 -- directory of its first record cut before a worktree's marker. Forks copy their parent's
 -- records with their times: of two sessions that began at once, the one that ended first is
@@ -63,6 +67,77 @@ select r.*, r.input_tokens + r.cache_write_5m + r.cache_write_1h + r.cache_read 
 from stored_responses as r join session_starts as s using (session)
 qualify row_number() over (
     partition by r.message_id order by s.beginning, s.ending, r.session, r.path) = 1;
+
+-- Limit: each refusal once, in the session that began first of those whose records hold it, a
+-- session without a request beginning at its first refusal.
+create view refusals as
+with own as (
+    select session, min(time) as beginning, max(time) as ending from stored_refusals
+    group by session
+)
+select r.* from stored_refusals as r
+join own as o using (session)
+left join session_starts as s using (session)
+qualify row_number() over (
+    partition by r.uuid
+    order by coalesce(s.beginning, o.beginning), coalesce(s.ending, o.ending), r.session, r.path
+) = 1;
+
+-- hit: the refusals of one limit that name one reset, and the states of extra usage they state.
+create view hits as
+select kind, resets_at as reset, min(time) as first_refusal, count(*) as refusals,
+    count(distinct session) as sessions, count(distinct (session, agent)) as threads,
+    string_agg(distinct concat_ws(', ',
+        case using_overage when true then 'on' when false then 'off' end,
+        overage_status, overage_disabled_reason), '; ') as extra_usage
+from refusals where resets_at is not null group by kind, resets_at;
+
+-- cycle: of each limit whose refusals name a reset, the spans in which it counts what requests
+-- use, from the requests of every session and thread. Weekly: the seven days that end at a named
+-- reset or a whole number of weeks before the next, never before the one before it; after the
+-- latest, a whole number of weeks after it. Five-hourly, a chain from the first request: five
+-- hours from the first request at or after the last cycle's end, cut short where a cycle that
+-- ends at a named reset begins, or that cycle when the request lies in it.
+create view cycles as
+with recursive times as materialized (
+    select distinct time from counted_responses
+), named as (
+    select distinct kind, resets_at as reset from refusals
+    where resets_at is not null and kind in ('five_hour', 'seven_day')
+), weekly as (
+    select reset, lag(reset) over (order by reset) as previous from named where kind = 'seven_day'
+), weeks as (
+    select if(w.reset is null,
+              l.latest + to_hours(168 * (floor(epoch(t.time - l.latest) / 604800) + 1)::bigint),
+              w.reset - to_hours(168 * (ceil(epoch(w.reset - t.time) / 604800) - 1)::bigint))
+           as finish, w.previous
+    from times as t
+    asof left join weekly as w on t.time < w.reset
+    cross join (select max(reset) as latest from weekly) as l
+    where l.latest is not null
+), chain(start, finish) as (
+    select null::timestamptz, '-infinity'::timestamptz
+    where exists (from named where kind = 'five_hour')
+    union all
+    select if(n.reset - interval 5 hour <= t.time, n.reset - interval 5 hour, t.time),
+        if(n.reset - interval 5 hour <= t.time, n.reset,
+           least(t.time + interval 5 hour, n.reset - interval 5 hour))
+    from chain,
+    lateral (select min(time) as time from times where time >= chain.finish) as t,
+    lateral (select min(reset) as reset from named where kind = 'five_hour' and reset > t.time) as n
+    where t.time is not null
+), spans as (
+    select distinct 'seven_day' as kind, greatest(finish - interval 168 hour, previous) as start,
+        finish
+    from weeks
+    union all
+    select 'five_hour', start, finish from chain where start is not null
+)
+select s.*, exists (
+    from hits as h
+    where h.kind = s.kind and h.first_refusal >= s.start and h.first_refusal < s.finish
+) as hit
+from spans as s;
 
 -- Thread: each thread once, as transcripts that copy one repeat it.
 create view threads as

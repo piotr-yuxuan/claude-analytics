@@ -296,7 +296,7 @@ names what it must not hold.
 - avoid: session limit, or session, for the five-hour limit or its cycle, since a session
   is a conversation; window, or period alone, for a cycle; quota; overage, for extra
   usage.
-- home: none yet.
+- home: the view `refusals`.
 - operations: none yet.
 - accept `limit.refusal`: a record of model `<synthetic>` that `isApiErrorMessage` marks,
   with the error `rate_limit`, the status 429 and a `quotaLimits` giving `rateLimitType`
@@ -337,7 +337,7 @@ names what it must not hold.
 
 | Term | Definition | Home |
 |---|---|---|
-| store | the union of the facts of the runs of a data directory, each fact counted once: of the rows that one transcript gave one identity, the latest run's | the views `stored_responses`, `stored_call_uses`, `stored_call_results`, `stored_threads` and `stored_titles` |
+| store | the union of the facts of the runs of a data directory, each fact counted once: of the rows that one transcript gave one identity, the latest run's | the views `stored_responses`, `stored_call_uses`, `stored_call_results`, `stored_threads`, `stored_titles` and `stored_refusals` |
 | spend | a request's usage times its model's prices, twice that at fast speed; unknown without a price; at least the input's part when its output is unknown; a sum over requests with some unknown is at least the known part, and says how many requests it lacks | the view `spend` |
 | language | of a request, the language of the last file that a call of its thread named before it, by the file's extension, from a table that names Markdown and Org as languages too; a file whose extension the table lacks leaves the language as it was; `none` before any | the view `languages` |
 | start-up | an agent thread's first request's cache writes: the price of starting an agent of its type | the view `start_ups` |
@@ -349,9 +349,9 @@ names what it must not hold.
 | span | the times of the first and last requests that the store holds, and the runs that read them | the view `span` |
 | day, hour, weekday | of a request's time, in the time zone the command is given, the machine's by default | the view `calendar` |
 | estimated spend | of a request, its spend with an unknown output counted at the mean known output of its model in the store, or as none when its model has none; unknown without a price, as its spend is | the view `estimated_spends` |
-| hit | the refusals of one limit that name one reset: its first refusal, its reset, its refusals, sessions and threads, and the states of extra usage they state | none yet |
+| hit | the refusals of one limit that name one reset: its first refusal, its reset, its refusals, sessions and threads, and the states of extra usage they state | the view `hits` |
 | time blocked | the length of a union of spans, overlaps counted once: of a hit, the span from its first refusal to its reset; of a session, for each hit that refused it, the span from its first refusal in that hit to the hit's reset; of a cycle of a limit, the spans of that limit's hits within it; of a day, a calendar week from Monday, a calendar month or a billing period, in the time zone the command is given, the spans of all hits within it. A billing period is a month of the account's billing, beginning at midnight on the day of the month given to the command, or on the month's last day when the month is shorter, and ending where the next begins; none without that day | none yet |
-| cycle | of the limit `seven_day` or `five_hour`, once a refusal names a reset of it, a span of time in which the limit counts what requests use, ended by a reset. For `seven_day`: the seven days that end at a named reset, or at a whole number of weeks before the next named reset, never beginning before the named reset before it; after the latest, at a whole number of weeks after it. For `five_hour`: the five hours that end at a named reset; between those, five hours from the first request at or after the end of the cycle before, cut short where a cycle that ends at a named reset begins | none yet |
+| cycle | of the limit `seven_day` or `five_hour`, once a refusal names a reset of it, a span of time in which the limit counts what requests use, ended by a reset. For `seven_day`: the seven days that end at a named reset, or at a whole number of weeks before the next named reset, never beginning before the named reset before it; after the latest, at a whole number of weeks after it. For `five_hour`: the five hours that end at a named reset; between those, five hours from the first request at or after the end of the cycle before, cut short where a cycle that ends at a named reset begins | the view `cycles` |
 | allowance | of a limit, what a cycle allows, estimated in list-price dollars: the median, the mean of the two middle ones when they are even in number, of the amounts of its hits whose first refusal lies in one of its cycles, each the estimated spend of that cycle's requests before that refusal; with the hits it rests on, and the lowest and highest amounts over it; none without such a hit. It assumes that the store's requests count against one account's limits and are all that those limits count, that a limit weighs models and tokens as list prices do, and that it did not change over the store's span | none yet |
 | estimated share | of a request, for a limit with an allowance, the estimated spend of the requests of its cycle before it, over the allowance: an estimate of how much of the limit was used when the request was sent | none yet |
 | fill | of a request, its input total over its model's context window; unknown for a model without one | none yet |

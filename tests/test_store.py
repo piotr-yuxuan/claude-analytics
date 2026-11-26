@@ -125,6 +125,60 @@ def test_estimated_spend_unknown_output(tmp_path: Path) -> None:
     assert query(tmp_path, sql, *known, unknown) == [(pytest.approx(2_000 * 20 / 1e6),)]
 
 
+def test_limit_refusal_copied(tmp_path: Path) -> None:
+    """A refusal in `s`, begun at 10:00, and in `f`, forked from it at 11:00: a refusal of `s`."""
+    copies = [refusal("u1", "seven_day", "10:05", "2026-11-26T08:00", session) for session in "sf"]
+    own = (MAIN, [assistant("m1"), copies[0]])
+    fork = ("-r-app/f.jsonl", [copies[1], assistant("m2", session="f", at="11:00")])
+    assert stored(tmp_path, own, fork).sql("select session from refusals").fetchall() == [("s",)]
+
+
+# Requests at 09:10, 13:00, 14:20 and 20:00.
+CHAIN = [assistant(f"c{i}", at=at) for i, at in enumerate(("09:10", "13:00", "14:20", "20:00"))]
+WEEKLY = [
+    refusal("u1", "seven_day", "2026-11-21T20:00", "2026-11-22T08:00"),
+    assistant("m1", at="2026-11-04T12:00"),
+    assistant("m2", at="2026-11-25T12:00"),
+]
+
+
+def cycles(tmp_path: Path, kind: str, *records: dict) -> list[tuple]:
+    """Give the start and end of each cycle of a limit, as `DD HH:MM`, in a store of the records."""
+    sql = "select strftime(start, '%d %H:%M'), strftime(finish, '%d %H:%M') from cycles "
+    connection = stored(tmp_path, (MAIN, list(records)))
+    return connection.execute(sql + "where kind = ? order by start", [kind]).fetchall()
+
+
+def test_cycle_five_hour_chain(tmp_path: Path) -> None:
+    """A refusal at 23:00 naming 01:00: cycles from 09:10, 14:20 and 20:00, the last to 01:00."""
+    refused = refusal("u1", "five_hour", "23:00", "2026-11-26T01:00")
+    rows = cycles(tmp_path, "five_hour", *CHAIN, refused)
+    assert rows == [("25 09:10", "25 14:10"), ("25 14:20", "25 19:20"), ("25 20:00", "26 01:00")]
+
+
+def test_cycle_five_hour_reset(tmp_path: Path) -> None:
+    """A refusal at 15:00 naming 18:00: cycles 09:10 to 13:00, 13:00 to 18:00, 20:00 to 01:00."""
+    rows = cycles(tmp_path, "five_hour", *CHAIN, refusal("u1", "five_hour", "15:00", "18:00"))
+    assert rows == [("25 09:10", "25 13:00"), ("25 13:00", "25 18:00"), ("25 20:00", "26 01:00")]
+
+
+def test_cycle_five_hour_plain(tmp_path: Path) -> None:
+    """Rejected: with that refusal, a cycle from 09:10 to 14:10."""
+    rows = cycles(tmp_path, "five_hour", *CHAIN, refusal("u1", "five_hour", "15:00", "18:00"))
+    assert ("25 09:10", "25 14:10") not in rows
+
+
+def test_cycle_weekly(tmp_path: Path) -> None:
+    """A reset named at 2026-11-22T08:00Z: requests in the cycles from 11-01 and from 11-22."""
+    rows = cycles(tmp_path, "seven_day", *WEEKLY)
+    assert rows == [("01 08:00", "08 08:00"), ("22 08:00", "29 08:00")]
+
+
+def test_cycle_calendar_week(tmp_path: Path) -> None:
+    """Rejected: the first request in a cycle that begins on Monday 2026-11-02."""
+    assert not cycles(tmp_path, "seven_day", *WEEKLY)[0][0].startswith("02 ")
+
+
 def languages(tmp_path: Path, *records: dict) -> list[tuple]:
     """Give the language of each request of a thread, in order."""
     return query(tmp_path, "select message_id, language from requests order by time", *records)

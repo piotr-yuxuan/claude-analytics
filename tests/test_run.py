@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from claude_analytics import run, store
 from claude_analytics.cli import main
-from tests.claude import assistant, collect, lines, write
+from tests.claude import assistant, collect, lines, refusal, write
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -146,6 +146,21 @@ def test_run_partial(tmp_path: Path) -> None:
     assert requests(data) == [("m1", 1)]
     collect(claude, data, later=1)
     assert not (data / "runs" / "junk").exists()
+
+
+def test_run_facts_version(tmp_path: Path) -> None:
+    """An only run of facts version 1, without refusals: the next reads all; each fact once."""
+    claude, data = tmp_path / "claude", tmp_path / "data"
+    refused = refusal("u1", "seven_day", "10:01", "2026-11-26T08:00")
+    write(claude, "-r-app/s.jsonl", assistant("m1"), refused)
+    collect(claude, data)
+    [folder] = data.glob("runs/*")
+    (folder / "refusals.parquet").unlink()
+    manifest = json.loads((folder / "manifest.json").read_text("utf-8")) | {"facts_version": 1}
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    start = collect(claude, data, later=1)["transcripts"][KEY]["start"]
+    counts = "select (select count(*) from requests), (select count(*) from refusals)"
+    assert (start, store.connect(data).sql(counts).fetchall()) == (0, [(1, 1)])
 
 
 def test_report_without_run(tmp_path: Path) -> None:
