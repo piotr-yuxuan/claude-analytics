@@ -141,3 +141,16 @@ def test_call_target_assignment(tmp_path: Path) -> None:
     """Rejected: for `TOKEN=abc123 curl https://x`, a target that holds `abc123`."""
     command = use("Bash", "t1", command="TOKEN=abc123 curl https://x")
     assert "abc123" not in str(call(tmp_path, command)["target"])
+
+
+def test_spaced_json(tmp_path: Path) -> None:
+    """A record written as JSON with spaces after its colons and commas is read as one."""
+    path = tmp_path / "s.jsonl"
+    path.write_text(json.dumps(assistant("msg_1")) + "\n", encoding="utf-8")
+    assert [row["message_id"] for row in read(path)["responses"]] == ["msg_1"]
+
+
+def test_malformed_url(tmp_path: Path) -> None:
+    """A fetch of a malformed address names nothing, and the rest of its transcript is read."""
+    row = call(tmp_path, use("WebFetch", "t1", url="http://[x", prompt="p"), result("t1"))
+    assert (row["target"], row["status"]) == (None, "ok")

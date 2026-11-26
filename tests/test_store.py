@@ -175,6 +175,19 @@ def test_session_length_filter(tmp_path: Path) -> None:
     ]
 
 
+def test_pause_equal_to_lifetime(tmp_path: Path) -> None:
+    """Two requests 5 minutes apart: no rewrite, and the 5-minute replay reads, as within it.
+
+    docs/concepts.md places a pause shorter or longer than a lifetime; docs/differences.md, one
+    equal to it.
+    """
+    first = assistant("m1", input=0, output=0, write_5m=100_000)
+    second = assistant("m2", input=0, output=0, write_5m=1_000, read=100_000, at="10:05")
+    sql = "select (select count(*) from rewrites), replay_5m from replays"
+    replay = (100_000 * 5 + 1_000 * 5 + 100_000 * 0.20) / 1e6
+    assert query(tmp_path, sql, first, second) == [(0, pytest.approx(replay))]
+
+
 def test_no_text(tmp_path: Path) -> None:
     """No string column of the tables holds a prompt, file, command, output or model text."""
     sentinel = "sentinel-7f3a"

@@ -146,3 +146,20 @@ def test_run_partial(tmp_path: Path) -> None:
     assert requests(data) == [("m1", 1)]
     collect(claude, data, later=1)
     assert not (data / "runs" / "junk").exists()
+
+
+def test_report_without_run(tmp_path: Path) -> None:
+    """`report` before any run is refused with status 2, and makes no data directory."""
+    status = main(["report", "--data-dir", str(tmp_path / "data")])
+    assert (status, (tmp_path / "data").exists()) == (2, False)
+
+
+def test_stray_file_in_runs(tmp_path: Path) -> None:
+    """A file under `runs/` that is no run's folder: a run goes on, and leaves it there."""
+    claude, data = tmp_path / "claude", tmp_path / "data"
+    write(claude, "-r-app/s.jsonl", assistant("m1"))
+    stray = data / "runs" / "notes.txt"
+    stray.parent.mkdir(parents=True)
+    stray.write_text("x", encoding="utf-8")
+    collect(claude, data)
+    assert (stray.exists(), requests(data)) == (True, [("m1", 1)])
