@@ -22,7 +22,7 @@ size:
 # temporary directory: the notebook runs on a copy, beside which marimo leaves its cache.
 # Needs Chromium, and the network for the front end of marimo's exported page.
 screenshots:
-	set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
+	set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; trap 'exit 130' INT TERM; \
 	uv run python -m tests.demo "$$dir/claude"; \
 	run=$$(uv run claude-analytics collect --claude-dir "$$dir/claude" --data-dir "$$dir/data" \
 	  --settle 0 --tz UTC --billing-day 15); \
