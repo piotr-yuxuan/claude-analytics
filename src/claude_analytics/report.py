@@ -43,6 +43,8 @@ LABELS = dict(
         strict=True,
     )
 )
+# A chart of so many columns or fewer names each one; a longer one, its first and last.
+NAMED = 8
 NUMBERS = {"$": "${:,.2f}", "#": "{:,.0f}", "s": "{:,.1f}", "m": "{:,.0f}"}
 UNITS = ((1e9, "B"), (1e6, "M"), (1e3, "K"))
 STATUSES = ("ok", "error", "denied", "interrupted", "missing")
@@ -53,25 +55,17 @@ CALL_SUMS = ", ".join(
 )
 CALL_HEADERS = ("Calls", "OK", "Error", "Denied", "Interrupted", "Missing")
 CALL_HEADERS += ("Characters in", "Characters out", "Median seconds")
-# How sessions spread: a bin of each session, by the measure that orders the bins.
+# How sessions spread: by a measure, into bins below each bound, the last bin above them all.
 SPREADS = {
     "spend": (
-        (
-            "case when spend is null then 'unknown' when spend < 0.1 then 'under $0.10' "
-            "when spend < 1 then '$0.10 to $1' when spend < 10 then '$1 to $10' "
-            "when spend < 100 then '$10 to $100' else '$100 or more' end"
-        ),
         "spend",
+        ((0.1, "under $0.10"), (1, "$0.10 to $1"), (10, "$1 to $10"), (100, "$10 to $100")),
+        "$100 or more",
     ),
     "duration": (
-        (
-            "case when duration_minutes < 1 then 'under a minute' "
-            "when duration_minutes < 10 then '1 to 10 minutes' "
-            "when duration_minutes < 60 then '10 to 60 minutes' "
-            "when duration_minutes < 240 then '1 to 4 hours' "
-            "when duration_minutes < 1440 then '4 to 24 hours' else 'a day or more' end"
-        ),
         "duration_minutes",
+        ((1, "under a minute"), (10, "1 to 10 minutes"), (60, "10 to 60 minutes")),
+        "an hour or more",
     ),
 }
 TOTALS = (
@@ -87,6 +81,12 @@ LEFT_OUT = (
     "where output_known group by model) "
     "select count(*), sum(r.spend), sum(spend_of(r.model, r.speed, 0, 0, 0, 0, t.output)) "
     "from requests as r left join typical as t using (model) where not r.output_known"
+)
+# Spend by day, the days without a request at none.
+DAYS = (
+    "with days as (select unnest(generate_series(min(day), max(day), interval 1 day))::date "
+    "as day from requests) select day, coalesce(sum(spend), 0) from days "
+    "left join requests using (day) group by 1 order by 1"
 )
 KINDS = ("Input, uncached", "Cache write, 5 minutes", "Cache write, 1 hour", "Cache read")
 KINDS += ("Output, as known", "Thinking, as known")
@@ -158,10 +158,11 @@ def columns(points: list[tuple], kind: str, label: str) -> str:
         f'<text x="{left - 6}" y="{y + 4:.1f}" text-anchor="end">{escape(show(tick, kind))}</text>'
         for tick, y in ((peak, 12.0), (peak / 2, 12 + (base - 12) / 2))
     )
-    ends = [(left, "start", points[0][0]), (width, "end", points[-1][0])] if points else []
+    shown = range(len(points)) if len(points) <= NAMED else (0, len(points) - 1)
     names = "".join(
-        f'<text x="{x}" y="{base + 16}" text-anchor="{anchor}">{escape(show(name, "t"))}</text>'
-        for x, anchor, name in ends
+        f'<text x="{left + (i + 0.5) * slot:.1f}" y="{base + 16}" text-anchor="middle">'
+        f"{escape(show(points[i][0], 't'))}</text>"
+        for i in shown
     )
     axis = f'<line class="axis" x1="{left}" x2="{width}" y1="{base}" y2="{base}"/>'
     return (
@@ -201,9 +202,9 @@ def render(connection: duckdb.DuckDBPyConnection) -> str:
     """Write a store's report: headline, savings and figures, days, sessions, dimensions, calls."""
     ask = connection.sql
     [(requests, spend, unpriced, unknown, *tokens)] = ask(TOTALS).fetchall()
-    [(first, last, runs, first_run, last_run)] = ask(
+    [(first, last, first_run, last_run)] = ask(
         "select strftime(first_request, '%Y-%m-%d'), strftime(last_request, '%Y-%m-%d'), "
-        "runs, first_run, last_run from span"
+        "first_run, last_run from span"
     ).fetchall()
     models = ask("select model from requests where not priced group by 1 order by count(*) desc")
     [(rewrites, rewritten, rewrite_spend)] = ask(
@@ -215,19 +216,14 @@ def render(connection: duckdb.DuckDBPyConnection) -> str:
         "where rule = 'lifetime' order by scope = 'all' desc, actual desc"
     ).fetchall()
     weeks = [week for (week,) in ask("select distinct week from requests order by 1").fetchall()]
-    spreads = [
-        f"<h3>Sessions by {name}</h3>"
-        + columns(
-            connection.view("sessions")
-            .aggregate(f"{bins} as bin, count(*) as sessions, min({measure}) as low", "bin")
-            .order("low nulls first")
-            .select("bin, sessions")
-            .fetchall(),
-            "#",
-            "Sessions",
-        )
-        for name, (bins, measure) in SPREADS.items()
-    ]
+    spreads = []
+    for name, (measure, bins, top) in SPREADS.items():
+        cases = "".join(f"when {measure} < {bound} then '{label}' " for bound, label in bins)
+        case = f"case when {measure} is null then 'unknown' {cases}else '{top}' end"
+        counts = dict(connection.view("sessions").aggregate(f"{case}, count(*)", case).fetchall())
+        labels = [label for _, label in bins] + [top] + (["unknown"] if "unknown" in counts else [])
+        points = [(label, counts.get(label, 0)) for label in labels]
+        spreads.append(f"<h3>Sessions by {name}</h3>" + columns(points, "#", "Sessions"))
     calls = [
         f"<h3>Calls by {keys}</h3>"
         + table(
@@ -248,7 +244,9 @@ def render(connection: duckdb.DuckDBPyConnection) -> str:
             "total-spend",
             f"{unpriced:,} requests unpriced, {unknown:,} outputs unknown",
         ),
-        tile("Requests", show(requests, "#"), "requests", f"{runs} runs: {first_run}, {last_run}"),
+        tile(
+            "Requests", show(requests, "#"), "requests", f"read by runs {first_run} to {last_run}"
+        ),
         tile("Span", f"{show(first, 't')} to {show(last, 't')}", "span", "first to last request"),
         tile("Unknown outputs", show(unknown, "#"), "unknown-outputs", "no stop reason given"),
         tile(
@@ -328,7 +326,7 @@ def render(connection: duckdb.DuckDBPyConnection) -> str:
         section(
             "Spend by day",
             columns(
-                ask("select day, sum(spend) from requests group by 1 order by 1").fetchall(),
+                ask(DAYS).fetchall(),
                 "$",
                 "Spend",
             ),
