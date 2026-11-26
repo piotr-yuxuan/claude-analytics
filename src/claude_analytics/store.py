@@ -55,13 +55,18 @@ def run_folders(data: Path) -> list[Path]:
 
 
 def connect(
-    data: Path, *, making: Path | None = None, zone: str | None = None
+    data: Path,
+    *,
+    making: Path | None = None,
+    zone: str | None = None,
+    billing_day: int | None = None,
 ) -> duckdb.DuckDBPyConnection:
     """Open the store of a data directory, with the folder of a run being made if one is.
 
-    Times are cut into days and hours in the time zone `zone`, else the machine's. A table is read
-    from the folders whose facts version has it, and is empty in none does. The table
-    `transcripts` gives the status of each transcript in the latest run's manifest.
+    Times are cut into days and hours in the time zone `zone`, else the machine's, and billing
+    periods begin on the day `billing_day` of a month, none without it. A table is read from the
+    folders whose facts version has it, and is empty if none does. The table `transcripts` gives
+    the status of each transcript in the latest run's manifest.
     """
     folders = [*run_folders(data), *([making] if making else [])]
     if not folders:
@@ -70,6 +75,7 @@ def connect(
     connection = duckdb.connect()
     if zone:
         connection.execute("set TimeZone = ?", [zone])
+    connection.execute("set variable billing_day = ?", [billing_day])
     manifests = [json.loads((folder / MANIFEST).read_text("utf-8")) for folder in folders]
     for table, schema in STORED.items():
         files = [

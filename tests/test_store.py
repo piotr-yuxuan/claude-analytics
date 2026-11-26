@@ -179,6 +179,66 @@ def test_cycle_calendar_week(tmp_path: Path) -> None:
     assert not cycles(tmp_path, "seven_day", *WEEKLY)[0][0].startswith("02 ")
 
 
+def test_limit_reset_milliseconds(tmp_path: Path) -> None:
+    """Rejected: a refusal naming its reset in milliseconds, in a hit or blocking any time."""
+    refused = refusal("u1", "seven_day", "2026-11-20T10:00", 1_795_334_400_000)
+    sql = "select count(*), count(resets_at), (select count(*) from hits), "
+    sql += "(select count(*) from blocked_periods), (select count(*) from blocked_sessions) "
+    rows = query(tmp_path, sql + "from refusals", assistant("m1", at="2026-11-20T09:00"), refused)
+    assert rows == [(1, 0, 0, 0, 0)]
+
+
+def test_hit_one_reset(tmp_path: Path) -> None:
+    """Refusals naming 21:30 in `s` at 20:45 and 20:46, and in `t`, without a request, at 20:47."""
+    refused = [refusal(f"u{i}", "five_hour", f"20:4{i + 5}", "21:30") for i in range(2)]
+    other = ("-r-app/t.jsonl", [refusal("u3", "five_hour", "20:47", "21:30", "t")])
+    connection = stored(tmp_path, (MAIN, [assistant("m1", at="20:00"), *refused]), other)
+    hits = "select strftime(first_refusal, '%H:%M'), refusals, sessions, hours * 60 from hits"
+    sessions = "select session, round(hours * 60) from blocked_sessions order by session"
+    assert connection.sql(hits).fetchall() == [("20:45", 3, 2, 45)]
+    assert connection.sql(sessions).fetchall() == [("s", 45), ("t", 43)]
+
+
+def test_blocked_by_day(tmp_path: Path) -> None:
+    """A hit from 2026-11-21T20:00Z to its reset at 2026-11-22T08:00Z: 4 hours, then 8."""
+    refused = refusal("u1", "seven_day", "2026-11-21T20:00", "2026-11-22T08:00")
+    sql = "select strftime(start, '%d'), hours from blocked_periods where grain = 'day' order by 1"
+    rows = query(tmp_path, sql, assistant("m1", at="2026-11-21T19:00"), refused)
+    assert rows == [("21", 4), ("22", 8)]
+
+
+def test_blocked_overlap(tmp_path: Path) -> None:
+    """Hits of `five_hour` from 10:00 to 12:00 and of `seven_day` from 11:00 to 15:00: 5 hours."""
+    five = refusal("u1", "five_hour", "10:00", "12:00")
+    seven = refusal("u2", "seven_day", "11:00", "15:00")
+    sql = "select (select hours from blocked_periods where grain = 'day'), hours "
+    sql += "from blocked_sessions"
+    assert query(tmp_path, sql, assistant("m1", at="09:00"), five, seven) == [(5, 5)]
+
+
+def test_blocked_by_cycle(tmp_path: Path) -> None:
+    """A cycle is blocked by its own limit's hits alone: 45 minutes, then 12 hours, nothing else."""
+    days = ("2026-11-10T17:00", "2026-11-21T19:00", "2026-11-25T12:00")
+    requests = [assistant(f"m{i}", at=at) for i, at in enumerate(days)]
+    five = refusal("u1", "five_hour", "2026-11-10T20:45", "2026-11-10T21:30")
+    seven = refusal("u2", "seven_day", "2026-11-21T20:00", "2026-11-22T08:00")
+    sql = "select grain, strftime(start, '%d %H:%M'), round(hours * 60) from blocked_periods "
+    rows = query(tmp_path, sql + "where grain like '%cycle' order by start", *requests, five, seven)
+    assert rows == [("five_hour cycle", "10 16:30", 45), ("seven_day cycle", "15 08:00", 720)]
+
+
+def test_blocked_billing_period(tmp_path: Path) -> None:
+    """The billing day 31: 4 hours in the period begun on 10-31, 8 in that from 11-30 to 12-31."""
+    refused = refusal("u1", "seven_day", "2026-11-29T20:00", "2026-11-30T08:00")
+    write(tmp_path / "claude", MAIN, assistant("m1", at="2026-11-29T19:00"), refused)
+    collect(tmp_path / "claude", tmp_path / "data")
+    sql = "select strftime(start, '%m-%d'), strftime(finish, '%m-%d'), hours from blocked_periods "
+    sql += "where grain = 'billing period' order by start"
+    with_day = store.connect(tmp_path / "data", zone="UTC", billing_day=31).sql(sql).fetchall()
+    without = store.connect(tmp_path / "data", zone="UTC").sql(sql).fetchall()
+    assert (with_day, without) == ([("10-31", "11-30", 4), ("11-30", "12-31", 8)], [])
+
+
 def languages(tmp_path: Path, *records: dict) -> list[tuple]:
     """Give the language of each request of a thread, in order."""
     return query(tmp_path, "select message_id, language from requests order by time", *records)

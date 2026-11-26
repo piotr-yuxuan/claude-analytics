@@ -83,9 +83,11 @@ qualify row_number() over (
     order by coalesce(s.beginning, o.beginning), coalesce(s.ending, o.ending), r.session, r.path
 ) = 1;
 
--- hit: the refusals of one limit that name one reset, and the states of extra usage they state.
+-- hit: the refusals of one limit that name one reset, the hours from the first to the reset, and
+-- the states of extra usage they state.
 create view hits as
-select kind, resets_at as reset, min(time) as first_refusal, count(*) as refusals,
+select kind, resets_at as reset, min(time) as first_refusal,
+    epoch(resets_at - min(time)) / 3600 as hours, count(*) as refusals,
     count(distinct session) as sessions, count(distinct (session, agent)) as threads,
     string_agg(distinct concat_ws(', ',
         case using_overage when true then 'on' when false then 'off' end,
@@ -138,6 +140,67 @@ select s.*, exists (
     where h.kind = s.kind and h.first_refusal >= s.start and h.first_refusal < s.finish
 ) as hit
 from spans as s;
+
+-- time blocked: the spans from hits' first refusals to their resets, overlaps merged, of all hits,
+-- of each limit's, and of each session's from its first refusal in each hit that refused it.
+create view blocked_spans as
+with spans as (
+    select null as kind, null as session, first_refusal as start, reset as finish from hits
+    union all
+    select kind, null, first_refusal, reset from hits
+    union all
+    select null, session, min(time), resets_at from refusals where resets_at is not null
+    group by session, kind, resets_at
+), marked as (
+    select *, coalesce(start > max(finish) over (
+        partition by kind, session order by start, finish
+        rows between unbounded preceding and 1 preceding), true) as fresh
+    from spans
+)
+select kind, session, min(start) as start, max(finish) as finish
+from (select *, sum(fresh::int) over (
+          partition by kind, session order by start, finish rows unbounded preceding) as island
+      from marked)
+group by kind, session, island;
+
+-- time blocked in each period: of a cycle, by its own limit's hits; of a day, a week from Monday,
+-- a month or a billing period, in the connection's time zone, by all hits. A billing period begins
+-- at midnight on the day `billing_day` of a month, or its last day when shorter; none without it.
+create view blocked_periods as
+with blocked as (
+    select * from blocked_spans where session is null
+), calendar as (
+    select grain, unnest(generate_series(
+        date_trunc(grain, min(start)) - step, max(finish) + step, step)) as start
+    from blocked,
+        (values ('day', interval 1 day), ('week', interval 7 day), ('month', interval 1 month))
+        as g(grain, step)
+    where blocked.kind is null
+    group by grain, step
+), periods as (
+    select null as kind, grain, start, lead(start) over (partition by grain order by start) as finish
+    from calendar
+    union all
+    select null, 'billing period', start, lead(start) over (order by start)
+    from (select start + (least(getvariable('billing_day'), day(last_day(start))) - 1)
+                 * interval 1 day as start
+          from calendar where grain = 'month' and getvariable('billing_day') is not null)
+    union all
+    select kind, kind || ' cycle', start, finish from cycles
+)
+select p.grain, p.start, p.finish,
+    sum(epoch(least(b.finish, p.finish) - greatest(b.start, p.start))) / 3600 as hours
+from periods as p
+join blocked as b
+    on b.kind is not distinct from p.kind and b.start < p.finish and p.start < b.finish
+group by p.grain, p.start, p.finish;
+
+-- time blocked of each session that a hit refused: its hits, refusals in them, and hours.
+create view blocked_sessions as
+select session, count(distinct (kind, resets_at)) as hits, count(*) as refusals,
+    (select sum(epoch(b.finish - b.start)) / 3600 from blocked_spans as b
+     where b.session = r.session) as hours
+from refusals as r where resets_at is not null group by session;
 
 -- Thread: each thread once, as transcripts that copy one repeat it.
 create view threads as
