@@ -38,8 +38,9 @@ builds the latest run's report again from the whole store, as after a change of 
 code.
 
 The status is 0 when all went well; 1 when a transcript could not be read, the others
-being read and the manifest naming it; 2 when the command, its options, the data
-directory or its lock refused the run, as when another run holds the lock.
+being read, the manifest naming it and the report's headline counting it; 2 when the
+command, its options, the data directory or its lock refused the run, as when another run
+holds the lock.
 
 Runs can be made by hand or by a timer, at any cadence, but more often than Claude Code
 deletes its transcripts: after 30 days, unless `cleanupPeriodDays` says otherwise.

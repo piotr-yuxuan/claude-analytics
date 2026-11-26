@@ -3,6 +3,7 @@
 The report and the notebook read the store through these views alone.
 """
 
+import json
 import os
 from importlib import resources
 from pathlib import Path
@@ -53,7 +54,8 @@ def connect(
 ) -> duckdb.DuckDBPyConnection:
     """Open the store of a data directory, with the folder of a run being made if one is.
 
-    Times are cut into days and hours in the time zone `zone`, else the machine's.
+    Times are cut into days and hours in the time zone `zone`, else the machine's. The table
+    `transcripts` gives the status of each transcript in the latest run's manifest.
     """
     folders = [*run_folders(data), *([making] if making else [])]
     if not folders:
@@ -67,6 +69,13 @@ def connect(
         connection.read_parquet(files, union_by_name=True).create_view(f"facts_{table}")
     prices = pa.Table.from_pylist([price._asdict() for price in price_list()])
     connection.register("prices", prices)
+    latest = json.loads((folders[-1] / MANIFEST).read_text("utf-8"))["transcripts"]
+    statuses = [
+        {"path": path, "status": entry["status"], "error": entry.get("error")}
+        for path, entry in latest.items()
+    ]
+    columns = pa.schema([("path", pa.string()), ("status", pa.string()), ("error", pa.string())])
+    connection.register("transcripts", pa.Table.from_pylist(statuses, columns))
     connection.execute(resources.files(__package__).joinpath("views.sql").read_text("utf-8"))
     return connection
 

@@ -100,7 +100,10 @@ def test_run_gone(tmp_path: Path) -> None:
 
 
 def test_run_tolerant(tmp_path: Path) -> None:
-    """A transcript that cannot be read fails its own row, the others are read; status 1."""
+    """A transcript that cannot be read fails its own row, the others are read; status 1.
+
+    The report counts it among the transcripts unread.
+    """
     claude, data = tmp_path / "claude", tmp_path / "data"
     write(claude, "-r-app/s.jsonl", assistant("m1"))
     (claude / "projects" / "-r-app" / "t.jsonl").write_text('{"type":"user",\n', encoding="utf-8")
@@ -109,7 +112,13 @@ def test_run_tolerant(tmp_path: Path) -> None:
     )
     [manifest] = [json.loads(path.read_text("utf-8")) for path in data.glob("runs/*/manifest.json")]
     statuses = {path: entry["status"] for path, entry in manifest["transcripts"].items()}
-    assert (status, statuses) == (1, {KEY: "read", "projects/-r-app/t.jsonl": "failed"})
+    [page] = [path.read_text("utf-8") for path in data.glob("runs/*/report.html")]
+    unread = 'id="unread-transcripts">1<' in page
+    assert (status, statuses, unread) == (
+        1,
+        {KEY: "read", "projects/-r-app/t.jsonl": "failed"},
+        True,
+    )
 
 
 def test_run_locked(tmp_path: Path) -> None:

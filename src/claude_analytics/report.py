@@ -211,6 +211,7 @@ def render(connection: duckdb.DuckDBPyConnection) -> str:
         "select count(*) filter (rewrite > 0), sum(rewrite), sum(rewrite_spend) from rewrites"
     ).fetchall()
     [(left_out, input_spend, estimate)] = ask(LEFT_OUT).fetchall()
+    [(unread,)] = ask("select count(*) from transcripts where status = 'failed'").fetchall()
     lifetimes = ask(
         "select scope, actual, change, alternative, saving from savings "
         "where rule = 'lifetime' order by scope = 'all' desc, actual desc"
@@ -239,10 +240,11 @@ def render(connection: duckdb.DuckDBPyConnection) -> str:
     ]
     headline = [
         tile(
-            "Spend at list price" + (", at least" if unpriced or unknown else ""),
+            "Spend at list price" + (", at least" if unpriced or unknown or unread else ""),
             show(spend, "$"),
             "total-spend",
-            f"{unpriced:,} requests unpriced, {unknown:,} outputs unknown",
+            f"{unpriced:,} requests unpriced, {unknown:,} outputs unknown, "
+            f"{unread:,} transcripts unread",
         ),
         tile(
             "Requests", show(requests, "#"), "requests", f"read by runs {first_run} to {last_run}"
@@ -253,6 +255,12 @@ def render(connection: duckdb.DuckDBPyConnection) -> str:
             "Unpriced models",
             ", ".join(show(m, "t") for (m,) in models.fetchall()) or "none",
             "unpriced-models",
+        ),
+        tile(
+            "Transcripts unread",
+            show(unread, "#"),
+            "unread-transcripts",
+            "failed in the latest run: what they hold past their last read is missing",
         ),
     ]
     savings = [
