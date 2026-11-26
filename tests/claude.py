@@ -26,6 +26,11 @@ DEFAULTS = {
 }
 
 
+def instant(at: str) -> str:
+    """Return the timestamp of a time, `HH:MM` on 2026-11-25 or `YYYY-MM-DDTHH:MM`, in UTC."""
+    return f"{at if 'T' in at else '2026-11-25T' + at}:00Z"
+
+
 def assistant(message_id: str, *content: dict, **given: object) -> dict:
     """Return a record of the response `message_id`, its usage and attributes from `given`."""
     known = DEFAULTS | given
@@ -44,7 +49,7 @@ def assistant(message_id: str, *content: dict, **given: object) -> dict:
     return {
         "type": "assistant",
         "sessionId": known["session"],
-        "timestamp": f"2026-11-25T{known['at']}:00Z",
+        "timestamp": instant(str(known["at"])),
         "cwd": "/r/app",
         "version": "2.1.330",
         "entrypoint": "cli",
@@ -67,6 +72,33 @@ def result(tool_id: str, *, at: str = "10:00", error: bool = False, **top: objec
         "timestamp": f"2026-11-25T{at}:00Z",
         "message": {"role": "user", "content": [block]},
     } | top
+
+
+def refusal(uuid: str, kind: str, at: str, reset: str | int, session: str = "s") -> dict:
+    """Return an API error's record of a refusal by the limit `kind`, extra usage off.
+
+    The reset is a time as `at` is, or the integer that the record gives.
+    """
+    resets = reset if isinstance(reset, int) else datetime.fromisoformat(instant(reset)).timestamp()
+    return {
+        "type": "assistant",
+        "uuid": uuid,
+        "sessionId": session,
+        "timestamp": instant(at),
+        "isApiErrorMessage": True,
+        "error": "rate_limit",
+        "apiErrorStatus": 429,
+        "apiError": "You have reached your limit.",
+        "message": {"id": uuid, "model": "<synthetic>", "content": [{"type": "text"}]},
+        "quotaLimits": {
+            "status": "rejected",
+            "rateLimitType": kind,
+            "resetsAt": int(resets),
+            "isUsingOverage": False,
+            "overageStatus": "rejected",
+            "overageDisabledReason": "org_level_disabled",
+        },
+    }
 
 
 def lines(*records: dict) -> str:

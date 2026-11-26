@@ -1,10 +1,11 @@
 """The scenarios of docs/concepts.md that the facts of one transcript decide."""
 
 import json
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from claude_analytics.transcript import facts
-from tests.claude import assistant, result, use, write
+from tests.claude import assistant, refusal, result, use, write
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -56,6 +57,40 @@ def test_request_api_error(tmp_path: Path) -> None:
     error = assistant("e1", model="<synthetic>", isApiErrorMessage=True, input=0, output=0)
     unmarked = assistant("e2", model="<synthetic>", stop="stop_sequence", input=0, output=0)
     assert outputs(tmp_path, error, unmarked, assistant("msg_1")) == [("msg_1", 10)]
+
+
+REFUSAL = refusal("u1", "seven_day", "2026-11-20T10:00", 1795334400)
+REFUSED = {
+    "uuid": "u1",
+    "session": "s",
+    "agent": "",
+    "time": datetime(2026, 11, 20, 10, tzinfo=UTC),
+    "kind": "seven_day",
+    "resets_at": datetime(2026, 11, 22, 8, tzinfo=UTC),
+    "using_overage": False,
+    "overage_status": "rejected",
+    "overage_disabled_reason": "org_level_disabled",
+}
+
+
+def test_limit_refusal(tmp_path: Path) -> None:
+    """`rate_limit`, 429 and `quotaLimits` naming `seven_day`: one refusal of it, no request."""
+    rows = read(write(tmp_path, "-r-app/s.jsonl", REFUSAL))
+    assert (rows["refusals"], rows["responses"]) == ([REFUSED], [])
+
+
+def test_limit_rate_limit_info(tmp_path: Path) -> None:
+    """The state in `apiErrorParams.rate_limit_info` and no `quotaLimits`: the same refusal."""
+    record = {key: value for key, value in REFUSAL.items() if key != "quotaLimits"}
+    record["apiErrorParams"] = {"rate_limit_info": REFUSAL["quotaLimits"]}
+    assert read(write(tmp_path, "-r-app/s.jsonl", record))["refusals"] == [REFUSED]
+
+
+def test_limit_other_error(tmp_path: Path) -> None:
+    """Rejected: a refusal from the error `server_error`, or from `rate_limit` without a kind."""
+    other = REFUSAL | {"uuid": "u2", "error": "server_error"}
+    kindless = REFUSAL | {"uuid": "u3", "quotaLimits": {"resetsAt": 1795334400}}
+    assert read(write(tmp_path, "-r-app/s.jsonl", other, kindless))["refusals"] == []
 
 
 PARTS = ("session", "agent", "kind", "agent_type", "description", "spawning_call", "workflow")

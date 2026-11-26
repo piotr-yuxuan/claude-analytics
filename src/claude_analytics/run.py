@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 # The version of the facts that the code writes: a run of another version reads all again.
-FACTS_VERSION = 1
+FACTS_VERSION = 2
 FINGERPRINT = 4096
 REPORT = "report.html"
 
@@ -103,9 +103,9 @@ def collect(
                 tables[table] += [
                     row | {"run": folder.name, "path": relative} for row in table_rows
                 ]
-        for table, schema in transcript.SCHEMAS.items():
-            full = schema.append(pa.field("run", pa.string())).append(pa.field("path", pa.string()))
-            pq.write_table(pa.Table.from_pylist(tables[table], full), partial / f"{table}.parquet")
+        for table, schema in store.STORED.items():
+            rows = pa.Table.from_pylist(tables[table], schema)
+            pq.write_table(rows, partial / f"{table}.parquet")
         manifest = {
             "id": folder.name,
             "start": began.isoformat(),

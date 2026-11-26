@@ -7,7 +7,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from claude_analytics import store
-from tests.claude import assistant, collect, result, stored, use, write
+from tests.claude import assistant, collect, refusal, result, stored, use, write
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -198,10 +198,20 @@ def test_no_text(tmp_path: Path) -> None:
     ]
     prompt = {"type": "user", "sessionId": "s", "message": {"role": "user", "content": sentinel}}
     output = {"type": "user", "sessionId": "s", "message": {"content": outputs}}
+    # A refusal with the sentinel in its text and its state, and a kind that is no label.
+    refused = refusal("u1", "seven_day", "10:01", "10:30") | {"apiError": sentinel}
+    refused["message"]["content"] = blocks
+    refused["quotaLimits"] |= {
+        "overageStatus": sentinel,
+        "overageDisabledReason": sentinel,
+        "upgradePaths": [sentinel],
+    }
     records = [
         prompt,
         assistant("m1", *blocks, *calls),
         output | {"toolUseResult": {"o": sentinel}},
+        refused,
+        refusal("u2", sentinel, "10:02", "10:30"),
     ]
     write(tmp_path / "claude", MAIN, *records)
     collect(tmp_path / "claude", tmp_path / "data")
@@ -213,5 +223,5 @@ def test_no_text(tmp_path: Path) -> None:
         if pa.types.is_string(column.type)
         for value in column.to_pylist()
     ]
-    assert "ls" in texts
+    assert {"ls", "seven_day"} <= set(texts)
     assert [text for text in texts if sentinel in (text or "")] == []

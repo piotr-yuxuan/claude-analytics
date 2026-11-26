@@ -13,12 +13,17 @@ import duckdb
 import pyarrow as pa
 
 from claude_analytics.price import price_list
-from claude_analytics.transcript import SCHEMAS
+from claude_analytics.transcript import SCHEMAS, SINCE
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
 
 MANIFEST, PARTIAL = "manifest.json", ".partial"
+# Each table as a run writes it: its facts, with the run's id and the transcript's path.
+STORED = {
+    table: schema.append(pa.field("run", pa.string())).append(pa.field("path", pa.string()))
+    for table, schema in SCHEMAS.items()
+}
 DIMENSIONS = (
     *("project", "cwd", "thread_kind", "agent_type", "workflow_phase", "model", "effort"),
     *("speed", "skill", "plugin", "language", "hour", "weekday", "version", "entrypoint"),
@@ -54,7 +59,8 @@ def connect(
 ) -> duckdb.DuckDBPyConnection:
     """Open the store of a data directory, with the folder of a run being made if one is.
 
-    Times are cut into days and hours in the time zone `zone`, else the machine's. The table
+    Times are cut into days and hours in the time zone `zone`, else the machine's. A table is read
+    from the folders whose facts version has it, and is empty in none does. The table
     `transcripts` gives the status of each transcript in the latest run's manifest.
     """
     folders = [*run_folders(data), *([making] if making else [])]
@@ -64,12 +70,20 @@ def connect(
     connection = duckdb.connect()
     if zone:
         connection.execute("set TimeZone = ?", [zone])
-    for table in SCHEMAS:
-        files = [str(folder / f"{table}.parquet") for folder in folders]
-        connection.read_parquet(files, union_by_name=True).create_view(f"facts_{table}")
+    manifests = [json.loads((folder / MANIFEST).read_text("utf-8")) for folder in folders]
+    for table, schema in STORED.items():
+        files = [
+            str(folder / f"{table}.parquet")
+            for folder, manifest in zip(folders, manifests, strict=True)
+            if manifest["facts_version"] >= SINCE.get(table, 1)
+        ]
+        if files:
+            connection.read_parquet(files, union_by_name=True).create_view(f"facts_{table}")
+        else:
+            connection.register(f"facts_{table}", schema.empty_table())
     prices = pa.Table.from_pylist([price._asdict() for price in price_list()])
     connection.register("prices", prices)
-    latest = json.loads((folders[-1] / MANIFEST).read_text("utf-8"))["transcripts"]
+    latest = manifests[-1]["transcripts"]
     statuses = [
         {"path": path, "status": entry["status"], "error": entry.get("error")}
         for path, entry in latest.items()
