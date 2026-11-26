@@ -32,3 +32,12 @@ of the code, a defect of the definition, an aspiration or an intended gap.
   records do not say.
 - Code: the speed is `standard` when the records do not say; the effort is left unknown,
   shown as `none`, since `standard` is no effort level.
+
+## Rewrite and replay: a pause equal to a lifetime
+
+- Class: defect of the definition.
+- Definition: a rewrite follows a pause longer than its writes' lifetime; in a replay, a
+  request whose pause is shorter than the lifetime reads, and one after a longer pause writes
+  its whole input total.
+- Code: a pause equal to the lifetime, which neither definition places, counts as within it,
+  in `rewrites` and `replays` alike.

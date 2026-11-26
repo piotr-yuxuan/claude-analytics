@@ -153,9 +153,9 @@ with steps as (
     from requests where priced
 )
 select session, agent, sum(actual) as actual,
-    sum(if(pause < 300, spend_of(model, speed, 0, input_total - kept, 0, kept, 0),
+    sum(if(pause <= 300, spend_of(model, speed, 0, input_total - kept, 0, kept, 0),
            spend_of(model, speed, 0, input_total, 0, 0, 0))) as replay_5m,
-    sum(if(pause < 3600, spend_of(model, speed, 0, 0, input_total - kept, kept, 0),
+    sum(if(pause <= 3600, spend_of(model, speed, 0, 0, input_total - kept, kept, 0),
            spend_of(model, speed, 0, 0, input_total, 0, 0))) as replay_1h
 from steps group by session, agent;
 
