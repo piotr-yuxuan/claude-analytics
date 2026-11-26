@@ -67,7 +67,7 @@ def _(first: object, last: object) -> tuple:
             },
         }
     )
-    mo.output.replace(controls)
+    mo.output.replace(controls.hstack(justify="start", wrap=True))
     return (controls,)
 
 
@@ -110,7 +110,10 @@ def _(connection: object, controls: mo.ui.dictionary, values: mo.ui.multiselect)
             tooltip=["as:N", f"{grain}:T", alt.Tooltip(f"sum({column}):Q", format=",.2f")],
         )
     )
-    table = mo.ui.table(totals.order(f"{column} desc nulls last").pl())
+    table = mo.ui.table(
+        totals.order(f"{column} desc nulls last").pl(),
+        format_mapping={"spend": report.NUMBERS["$"], "active_hours": report.NUMBERS["s"]},
+    )
     mo.output.replace(mo.vstack([mo.ui.altair_chart(chart), table]))
 
 
