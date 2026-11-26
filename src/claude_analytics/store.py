@@ -7,7 +7,7 @@ import json
 import os
 from importlib import resources
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import duckdb
 import pyarrow as pa
@@ -42,6 +42,13 @@ SUMS = (
 )
 
 
+class Periods(NamedTuple):
+    """How the store cuts time: a time zone, else the machine's, and a billing day, else none."""
+
+    zone: str | None = None
+    billing_day: int | None = None
+
+
 def data_dir(option: str | None = None) -> Path:
     """Choose the data directory: the option, else $CLAUDE_ANALYTICS_DATA_DIR, else XDG's."""
     chosen = option or os.environ.get("CLAUDE_ANALYTICS_DATA_DIR")
@@ -51,6 +58,21 @@ def data_dir(option: str | None = None) -> Path:
     return Path(share) / "claude-analytics"
 
 
+def billing_day(option: int | None = None) -> int | None:
+    """Choose the billing day: the option, else $CLAUDE_ANALYTICS_BILLING_DAY, else none.
+
+    Raise ValueError for a day that is not a whole number within 1 and 31, 0 included.
+    """
+    chosen = os.environ.get("CLAUDE_ANALYTICS_BILLING_DAY") if option is None else option
+    if chosen is None or chosen == "":
+        return None
+    day = int(chosen)
+    if day not in range(1, 32):
+        message = f"the billing day must be within 1 and 31, not {day}"
+        raise ValueError(message)
+    return day
+
+
 def run_folders(data: Path) -> list[Path]:
     """List the folders of a data directory's runs that hold a manifest, oldest first."""
     manifests = (data / "runs").glob(f"*/{MANIFEST}")
@@ -58,19 +80,16 @@ def run_folders(data: Path) -> list[Path]:
 
 
 def connect(
-    data: Path,
-    *,
-    making: Path | None = None,
-    zone: str | None = None,
-    billing_day: int | None = None,
+    data: Path, *, making: Path | None = None, periods: Periods | None = None
 ) -> duckdb.DuckDBPyConnection:
     """Open the store of a data directory, with the folder of a run being made if one is.
 
-    Times are cut into days and hours in the time zone `zone`, else the machine's, and billing
-    periods begin on the day `billing_day` of a month, none without it. A table is read from the
-    folders whose facts version has it, and is empty if none does. The table `transcripts` gives
-    the status of each transcript in the latest run's manifest.
+    Times are cut into days and hours in the periods' time zone, and billing periods begin on
+    their billing day. A table is read from the folders whose facts version has it, and is
+    empty if none does. The table `transcripts` gives the status of each transcript in the
+    latest run's manifest.
     """
+    zone, day = periods or Periods()
     folders = [*run_folders(data), *([making] if making else [])]
     if not folders:
         message = f"no run in {data / 'runs'}"
@@ -78,7 +97,7 @@ def connect(
     connection = duckdb.connect()
     if zone:
         connection.execute("set TimeZone = ?", [zone])
-    connection.execute("set variable billing_day = ?", [billing_day])
+    connection.execute("set variable billing_day = ?", [day])
     manifests = [json.loads((folder / MANIFEST).read_text("utf-8")) for folder in folders]
     for table, schema in STORED.items():
         files = [

@@ -163,6 +163,15 @@ def test_run_facts_version(tmp_path: Path) -> None:
     assert (start, store.connect(data).sql(counts).fetchall()) == (0, [(1, 1)])
 
 
+def test_billing_day_refused(tmp_path: Path) -> None:
+    """The billing days 0 and 32 refuse `collect` with status 2, and leave no run folder."""
+    claude, data = tmp_path / "claude", tmp_path / "data"
+    write(claude, "-r-app/s.jsonl", assistant("m1"))
+    arguments = ["collect", "--claude-dir", str(claude), "--data-dir", str(data), "--billing-day"]
+    statuses = [main([*arguments, day]) for day in ("0", "32")]
+    assert (statuses, list(data.glob("runs/*"))) == ([2, 2], [])
+
+
 def test_report_without_run(tmp_path: Path) -> None:
     """`report` before any run is refused with status 2, and makes no data directory."""
     status = main(["report", "--data-dir", str(tmp_path / "data")])

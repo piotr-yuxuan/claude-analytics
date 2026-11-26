@@ -130,4 +130,4 @@ def stored(tmp_path: Path, *transcripts: tuple[str, list[dict]]) -> duckdb.DuckD
     for relative, records in transcripts:
         write(tmp_path / "claude", relative, *records)
     collect(tmp_path / "claude", tmp_path / "data")
-    return store.connect(tmp_path / "data", zone="UTC")
+    return store.connect(tmp_path / "data", periods=store.Periods("UTC"))

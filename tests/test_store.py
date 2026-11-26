@@ -234,9 +234,10 @@ def test_blocked_billing_period(tmp_path: Path) -> None:
     collect(tmp_path / "claude", tmp_path / "data")
     sql = "select strftime(start, '%m-%d'), strftime(finish, '%m-%d'), hours from blocked_periods "
     sql += "where grain = 'billing period' order by start"
-    with_day = store.connect(tmp_path / "data", zone="UTC", billing_day=31).sql(sql).fetchall()
-    without = store.connect(tmp_path / "data", zone="UTC").sql(sql).fetchall()
-    assert (with_day, without) == ([("10-31", "11-30", 4), ("11-30", "12-31", 8)], [])
+    with_day = store.connect(tmp_path / "data", periods=store.Periods("UTC", 31)).sql(sql)
+    without = store.connect(tmp_path / "data", periods=store.Periods("UTC")).sql(sql)
+    expected = [("10-31", "11-30", 4), ("11-30", "12-31", 8)]
+    assert (with_day.fetchall(), without.fetchall()) == (expected, [])
 
 
 def test_allowance_median(tmp_path: Path) -> None:
