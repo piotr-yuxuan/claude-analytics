@@ -97,7 +97,7 @@ def connect(
         files = [
             str(folder / f"{table}.parquet")
             for folder, manifest in zip(folders, manifests, strict=True)
-            if manifest["facts_version"] >= SINCE.get(table, 1)
+            if manifest.get("facts_version", 1) >= SINCE.get(table, 1)
         ]
         if files:
             connection.read_parquet(files, union_by_name=True).create_view(f"facts_{table}")

@@ -174,6 +174,14 @@ def test_cycle_weekly(tmp_path: Path) -> None:
     assert rows == [("01 08:00", "08 08:00"), ("22 08:00", "29 08:00")]
 
 
+def test_cycle_after_a_moved_reset(tmp_path: Path) -> None:
+    """Named resets three days apart: the later's cycle begins at the earlier, not a week before."""
+    moved = [refusal("u1", "seven_day", "2026-11-14T20:00", "2026-11-15T08:00")]
+    moved += [refusal("u2", "seven_day", "2026-11-17T20:00", "2026-11-18T08:00")]
+    rows = cycles(tmp_path, "seven_day", *moved, assistant("m1", at="2026-11-16T10:00"))
+    assert rows == [("15 08:00", "18 08:00")]
+
+
 def test_cycle_calendar_week(tmp_path: Path) -> None:
     """Rejected: the first request in a cycle that begins on Monday 2026-11-02."""
     assert not cycles(tmp_path, "seven_day", *WEEKLY)[0][0].startswith("02 ")
