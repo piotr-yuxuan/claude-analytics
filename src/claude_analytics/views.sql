@@ -325,6 +325,11 @@ left join estimated_shares as e using (message_id)
 join session_starts as b using (session)
 left join threads as t using (session, agent);
 
+-- Cycles and requests, computed once for the connection before the views over requests, as
+-- the views at the end of this file are.
+create temp table cycles as from cycles;
+create temp table requests as from requests;
+
 -- band: for each floor of 50 to 99%, the requests whose estimated share of a limit, or whose fill,
 -- is at or above it: their count, their spend and how many lack a price or an output, their
 -- active hours and sessions; a floor that no request reaches holds none.
@@ -439,6 +444,5 @@ from counted_responses;
 
 -- The views that the report and the notebook ask most, computed once for the connection: a
 -- temporary table of each one's name stands for it, and the views over it read the table.
-create temp table requests as from requests;
 create temp table calls as from calls;
 create temp table sessions as from sessions;
