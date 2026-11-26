@@ -158,11 +158,15 @@ def columns(points: list[tuple], kind: str, label: str) -> str:
         f'<text x="{left - 6}" y="{y + 4:.1f}" text-anchor="end">{escape(show(tick, kind))}</text>'
         for tick, y in ((peak, 12.0), (peak / 2, 12 + (base - 12) / 2))
     )
-    shown = range(len(points)) if len(points) <= NAMED else (0, len(points) - 1)
+    # Past NAMED columns, the first and last names alone, held within the chart by their ends.
+    shown = (
+        [(left + (i + 0.5) * slot, "middle", name) for i, (name, _) in enumerate(points)]
+        if len(points) <= NAMED
+        else [(left, "start", points[0][0]), (width, "end", points[-1][0])]
+    )
     names = "".join(
-        f'<text x="{left + (i + 0.5) * slot:.1f}" y="{base + 16}" text-anchor="middle">'
-        f"{escape(show(points[i][0], 't'))}</text>"
-        for i in shown
+        f'<text x="{x:.1f}" y="{base + 16}" text-anchor="{anchor}">{escape(show(name, "t"))}</text>'
+        for x, anchor, name in shown
     )
     axis = f'<line class="axis" x1="{left}" x2="{width}" y1="{base}" y2="{base}"/>'
     return (
