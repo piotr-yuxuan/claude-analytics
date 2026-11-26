@@ -10,8 +10,9 @@ from tests.claude import assistant, collect, write
 if TYPE_CHECKING:
     from pathlib import Path
 
-# The prices of claude-opus-5-5 per million tokens: cache writes for 5 minutes and 1 hour, reads.
-WRITE_5M, WRITE_1H, READ = 5, 8, 0.20
+# The prices of claude-opus-5-5 per million tokens: cache writes for 5 minutes and 1 hour, reads
+# and output.
+WRITE_5M, WRITE_1H, READ, OUTPUT = 5, 8, 0.20, 20
 
 
 class Figures(HTMLParser):
@@ -49,20 +50,26 @@ def dollars(text: str) -> float:
 
 
 def test_report_figures(tmp_path: Path) -> None:
-    """Total spend, unknown outputs and a thread's lifetime saving, read by id."""
+    """Total spend, unknown outputs, what they leave out and a lifetime saving, read by id."""
     totals = (100_000, 101_000, 102_000)
     thread = [
         assistant(f"m{i}", input=0, output=0, write_1h=total, at=at)
         for i, (total, at) in enumerate(zip(totals, ("10:00", "10:02", "10:32"), strict=True))
     ]
-    unfinished = [assistant("u1", input=0, read=1_000, stop=None, output=8, agentId="a1")]
+    unfinished = [
+        assistant("k1", input=0, output=50_000, agentId="a1", at="09:59"),
+        assistant("u1", input=0, read=1_000, stop=None, output=8, agentId="a1"),
+    ]
     agent = ("-r-app/s/subagents/agent-a1.jsonl", unfinished)
     texts = figures(tmp_path, ("-r-app/s.jsonl", thread), agent)
     actual = sum(totals) * WRITE_1H / 1e6
     hour = ((100_000 + 1_000 + 1_000) * WRITE_1H + (100_000 + 101_000) * READ) / 1e6
     five = ((100_000 + 1_000 + 102_000) * WRITE_5M + 100_000 * READ) / 1e6
-    assert dollars(texts["total-spend"]) == pytest.approx(actual + 1_000 * READ / 1e6, abs=0.005)
+    total = actual + (1_000 * READ + 50_000 * OUTPUT) / 1e6
+    assert dollars(texts["total-spend"]) == pytest.approx(total, abs=0.005)
     assert texts["unknown-outputs"] == "1"
+    # u1's output at the mean of its model's known outputs, 0, 0, 0 and 50,000 tokens.
+    assert dollars(texts["unknown-left-out"]) == pytest.approx(50_000 / 4 * OUTPUT / 1e6)
     saving = actual - min(hour, five)
     assert dollars(texts["saving-lifetime-main"]) == pytest.approx(saving, abs=0.005)
 
