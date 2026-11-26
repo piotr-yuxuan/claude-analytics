@@ -64,7 +64,16 @@ names what it must not hold.
   output.
 - avoid: snapshot, backup, sync, import.
 - home: the type `Watermark`.
-- operations: none yet.
+- operations:
+  - `collect`: makes a run of a Claude directory's transcripts in a new folder of the data
+    directory, with its manifest and report
+  - `rebuild`: builds the latest run's report again from the whole store
+  - `settled_end`: says where the settled lines of a chunk of a transcript end
+  - `facts`: reads the complete lines of a chunk of a transcript into rows of facts
+  - `run_folders`: lists the folders of the runs that hold a manifest
+  - `data_dir`: chooses the data directory from an option and the environment
+  - `connect`: opens the store of a data directory, its views over the runs' facts
+  - `render`: writes the report of a store
 - accept `run.catch-up`: run A reads a transcript of three settled lines from offset 0
   to its end; two settled lines are appended; run B reads it from A's stop offset to its
   new end, and the store counts the facts of the five lines, each once.
@@ -171,7 +180,9 @@ names what it must not hold.
   Claude Code writes as a response of the model `<synthetic>` and is no request.
 - avoid: message, prompt, query, completion; call, for a request.
 - home: the views `counted_responses` and `requests`.
-- operations: none yet.
+- operations:
+  - `breakdown`: sums requests, tokens and spend by a dimension, and by day or week, of
+    the requests that filters on dimensions and on their sessions keep
 - accept `request.counted-once`: records of one response, message id `msg_1`, with
   output 8, 8 and 456, the last giving a stop reason: one request, output 456.
 - reject `request.counted-per-record`: output 472 for `msg_1`.
@@ -240,7 +251,8 @@ names what it must not hold.
   spend compares requests at list price.
 - avoid: cost, alone; bill; usage, for spend.
 - home: the type `Price`.
-- operations: none yet.
+- operations:
+  - `price_list`: reads the prices of `prices.toml`, with their source and date
 - accept `spend.read`: one million cache-read tokens on `claude-opus-5-5` at standard
   speed: spend $0.20.
 - accept `spend.fast`: the same tokens at fast speed: spend $0.40.
