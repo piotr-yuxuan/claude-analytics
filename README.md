@@ -6,3 +6,55 @@ run folder, and a marimo notebook over the same store.
 
 `docs/decisions.md` says what it is for and what it leaves out; `docs/concepts.md`
 defines its terms.
+
+## Running it
+
+It needs Python 3.14 or later and uv.
+
+```bash
+uv run claude-analytics collect
+```
+
+reads Claude Code's directory (`--claude-dir`, else `$CLAUDE_CONFIG_DIR`, else
+`~/.claude`) into a new run folder under the data directory (`--data-dir`, else
+`$CLAUDE_ANALYTICS_DATA_DIR`, else `$XDG_DATA_HOME/claude-analytics`, else
+`~/.local/share/claude-analytics`), and prints the folder. A run reads only what the runs
+before it had not, and only settled lines: those up to a transcript's last `api-request`
+line, or all of them once the transcript has been left unmodified for ten minutes
+(`--settle MINUTES`). Days and hours are those of the machine's time zone, else of
+`--tz ZONE`.
+
+A run's folder holds its facts, one Parquet file per table; its `manifest.json`, which
+says where it began and stopped reading each transcript; and `report.html`, the summary:
+spend at list price and the savings that usage shows, spend by day and by every
+dimension, how sessions spread by spend and length, and the calls of each server and
+tool.
+
+```bash
+uv run claude-analytics report
+```
+
+builds the latest run's report again from the whole store, as after a change of the
+code.
+
+The status is 0 when all went well; 1 when a transcript could not be read, the others
+being read and the manifest naming it; 2 when the command, its options, the data
+directory or its lock refused the run, as when another run holds the lock.
+
+Runs can be made by hand or by a timer, at any cadence, but more often than Claude Code
+deletes its transcripts: after 30 days, unless `cleanupPeriodDays` says otherwise.
+
+## The notebook
+
+```bash
+uv run --group notebook marimo edit notebooks/explore.py
+```
+
+opens the store of the data directory, `$CLAUDE_ANALYTICS_DATA_DIR` or else as above, in
+marimo: pick a dimension, a measure and a period, keep the values of any dimension and
+the sessions whose spend, requests, minutes or largest input fall within bounds, and read
+the chart and the table that follow.
+
+## Developing
+
+`make check` runs ruff and the tests; `make size` counts the lines of code.
