@@ -26,9 +26,13 @@ def requests(data: Path) -> list[tuple]:
 
 
 def catch_up(tmp_path: Path) -> tuple[dict, dict, Path]:
-    """Run A reads three settled lines; two lines are appended; run B reads the transcript."""
+    """Run A reads three settled lines; two lines are appended; run B reads the transcript.
+
+    The three lines pass 4,096 bytes, the longest start of a file that a fingerprint hashes.
+    """
     claude, data = tmp_path / "claude", tmp_path / "data"
-    path = write(claude, "-r-app/s.jsonl", *(assistant(f"m{i}", at=f"10:0{i}") for i in range(3)))
+    lines_a = [assistant(f"m{i}", at=f"10:0{i}", pad="x" * 1_500) for i in range(3)]
+    path = write(claude, "-r-app/s.jsonl", *lines_a)
     first = collect(claude, data)["transcripts"][KEY]
     with path.open("a", encoding="utf-8") as file:
         file.write(lines(assistant("m3", at="10:03"), assistant("m4", at="10:04")))
