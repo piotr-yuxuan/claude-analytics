@@ -189,8 +189,9 @@ names what it must not hold.
 - avoid: message, prompt, query, completion; call, for a request.
 - home: the views `counted_responses` and `requests`.
 - operations:
-  - `breakdown`: sums requests, tokens and spend by a dimension, and by day or week, of
-    the requests that filters on dimensions and on their sessions keep
+  - `breakdown`: sums requests, tokens, spend, active hours and sessions by a dimension,
+    and by day or week, of the requests that filters on dimensions, on day, fill and
+    estimated share, and on their sessions keep
 - accept `request.counted-once`: records of one response, message id `msg_1`, with
   output 8, 8 and 456, the last giving a stop reason: one request, output 456.
 - reject `request.counted-per-record`: output 472 for `msg_1`.
@@ -330,8 +331,10 @@ names what it must not hold.
 - not: a price; a limit or its cycle; `max_tokens`, the most tokens of a response's
   output; what a request's input holds, its input total.
 - avoid: window or context, alone; context limit, or limit, for it; context length.
-- home: none yet.
-- operations: none yet.
+- home: the type `ContextWindow`.
+- operations:
+  - `context_windows`: reads the context windows of `context_windows.toml`, with their
+    source and date
 
 ## Derived terms
 
@@ -354,9 +357,9 @@ names what it must not hold.
 | cycle | of the limit `seven_day` or `five_hour`, once a refusal names a reset of it, a span of time in which the limit counts what requests use, ended by a reset. For `seven_day`: the seven days that end at a named reset, or at a whole number of weeks before the next named reset, never beginning before the named reset before it; after the latest, at a whole number of weeks after it. For `five_hour`: the five hours that end at a named reset; between those, five hours from the first request at or after the end of the cycle before, cut short where a cycle that ends at a named reset begins | the view `cycles` |
 | allowance | of a limit, what a cycle allows, estimated in list-price dollars: the median, the mean of the two middle ones when they are even in number, of the amounts of its hits whose first refusal lies in one of its cycles, each the estimated spend of that cycle's requests before that refusal; with the hits it rests on, and the lowest and highest amounts over it; none without such a hit. It assumes that the store's requests count against one account's limits and are all that those limits count, that a limit weighs models and tokens as list prices do, and that it did not change over the store's span | the view `allowances` |
 | estimated share | of a request, for a limit with an allowance, the estimated spend of the requests of its cycle before it, over the allowance: an estimate of how much of the limit was used when the request was sent | the view `estimated_shares` |
-| fill | of a request, its input total over its model's context window; unknown for a model without one | none yet |
-| active time | of a request, the time since the account's previous request, of any session or thread, when it is at most five minutes, the shorter lifetime of a cache write, else none; of a set of requests, the sum of theirs | none yet |
-| band | for each floor of 50, 70, 80, 90, 95, 97, 98 and 99%, the requests whose estimated share of a limit, or whose fill, is at or above it: their count, their spend as spend sums it, their active time and their sessions; a floor that no request reaches holds none | none yet |
+| fill | of a request, its input total over its model's context window; unknown for a model without one | the view `fills` |
+| active time | of a request, the time since the account's previous request, of any session or thread, when it is at most five minutes, the shorter lifetime of a cache write, else none; of a set of requests, the sum of theirs | the view `active_times` |
+| band | for each floor of 50, 70, 80, 90, 95, 97, 98 and 99%, the requests whose estimated share of a limit, or whose fill, is at or above it: their count, their spend as spend sums it, their active time and their sessions; a floor that no request reaches holds none | the view `bands` |
 
 - accept `language.last-file`: a thread whose first response reads `src/a.py` and
   whose second runs a command: the first request's language `none`, the second's and

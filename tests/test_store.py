@@ -274,6 +274,72 @@ def test_estimated_share_after(tmp_path: Path) -> None:
     assert rows != [(pytest.approx(0.3),), (pytest.approx(0.8),), (pytest.approx(0.95),)]
 
 
+def test_fill_window(tmp_path: Path) -> None:
+    """Input totals of 900,000 on `claude-opus-5-5` and 180,000 on `claude-haiku-4-5`: 90% each."""
+    opus = assistant("m1", input=900_000)
+    haiku = assistant("m2", model="claude-haiku-4-5", input=180_000, at="10:01")
+    rows = query(tmp_path, "select fill from requests order by time", opus, haiku)
+    assert rows == [(pytest.approx(0.9),)] * 2
+
+
+def test_fill_unknown_model(tmp_path: Path) -> None:
+    """A model without a context window: its fill unknown, and in no band of fill."""
+    sql = "select fill, (select sum(requests) from bands where scale = 'fill') from requests"
+    assert query(tmp_path, sql, assistant("m1", model="claude-unpriced", input=900_000)) == [
+        (None, 0)
+    ]
+
+
+# The times of the requests of each of the agents `a` and `b`.
+AGENTS_AT = ("10:01", "10:03")
+
+
+def active_hours(tmp_path: Path) -> list[tuple]:
+    """Sum the active hours of requests at 10:00, 10:01 and 10:03 in `a` and `b`, and 10:20."""
+    agents = [
+        (f"-r-app/s/subagents/agent-{a}.jsonl", [assistant(a + at, at=at) for at in AGENTS_AT])
+        for a in "ab"
+    ]
+    connection = stored(tmp_path, (MAIN, [assistant("m1"), assistant("m2", at="10:20")]), *agents)
+    return store.breakdown(connection, "model").select("active_hours * 60").fetchall()
+
+
+def test_active_time_account(tmp_path: Path) -> None:
+    """Requests at 10:00, at 10:01 and 10:03 in the agents `a` and `b`, and 10:20: 3 minutes."""
+    assert active_hours(tmp_path) == [(pytest.approx(3),)]
+
+
+def test_active_time_per_thread(tmp_path: Path) -> None:
+    """Rejected: 4 minutes, the sum of each thread's pauses of at most five minutes."""
+    assert active_hours(tmp_path) != [(pytest.approx(4),)]
+
+
+# An allowance of `seven_day` of $100, then requests at estimated shares of 0, 45, 72, 91 and 99%.
+BANDED = [
+    spending("a", 100, "2026-11-21T10:00"),
+    refusal("u1", "seven_day", "2026-11-21T20:00", "2026-11-22T08:00"),
+    *(spending(f"m{i}", usd, f"2026-11-23T1{i}:00") for i, usd in enumerate((45, 27, 19, 8, 1))),
+]
+
+
+def test_band_at_or_above(tmp_path: Path) -> None:
+    """Shares of 45%, 72%, 91% and 99%: the band of 50% holds three, of 90% two, of 99% one."""
+    sql = "select floor, requests from bands where scale = 'seven_day' and floor in (50, 90, 99) "
+    assert query(tmp_path, sql + "order by floor", *BANDED) == [(50, 3), (90, 2), (99, 1)]
+
+
+def test_band_filter(tmp_path: Path) -> None:
+    """A share of `seven_day` of at least 90% keeps the requests at 91% and 99%, $8 and $1."""
+    connection = stored(tmp_path, (MAIN, BANDED))
+    ranges = {"seven_day_share": (0.9, None)}
+    kept = [
+        store.breakdown(connection, "model", ranges=ranges),
+        store.breakdown(connection, "project", grain="day", ranges=ranges),
+    ]
+    rows = [relation.select("requests, spend").fetchall() for relation in kept]
+    assert rows == [[(2, pytest.approx(9))]] * 2
+
+
 def languages(tmp_path: Path, *records: dict) -> list[tuple]:
     """Give the language of each request of a thread, in order."""
     return query(tmp_path, "select message_id, language from requests order by time", *records)

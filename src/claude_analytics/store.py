@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import duckdb
 import pyarrow as pa
 
+from claude_analytics.context_window import context_windows
 from claude_analytics.price import price_list
 from claude_analytics.transcript import SCHEMAS, SINCE
 
@@ -29,13 +30,15 @@ DIMENSIONS = (
     *("speed", "skill", "plugin", "language", "hour", "weekday", "version", "entrypoint"),
     "git_branch",
 )
-# The session measures that a range keeps requests by; `day` ranges the requests themselves.
+# The session measures that a range keeps requests by, and the requests' own.
 MEASURES = ("spend", "requests", "duration_minutes", "largest_input_total")
+LEVELS = ("day", "fill", "five_hour_share", "seven_day_share")
 # What a breakdown sums for each group: spend is at least its sum, lacking the unpriced requests.
 SUMS = (
     "count(*) as requests, sum(input_total) as input_tokens, "
     "sum(coalesce(output_tokens, 0)) as output_tokens, sum(spend) as spend, "
-    "count(*) filter (not priced) as unpriced, count(*) filter (not output_known) as unknown"
+    "count(*) filter (not priced) as unpriced, count(*) filter (not output_known) as unknown, "
+    "sum(active_seconds) / 3600 as active_hours, count(distinct session) as sessions"
 )
 
 
@@ -89,6 +92,8 @@ def connect(
             connection.register(f"facts_{table}", schema.empty_table())
     prices = pa.Table.from_pylist([price._asdict() for price in price_list()])
     connection.register("prices", prices)
+    windows = pa.Table.from_pylist([window._asdict() for window in context_windows()])
+    connection.register("context_windows", windows)
     latest = manifests[-1]["transcripts"]
     statuses = [
         {"path": path, "status": entry["status"], "error": entry.get("error")}
@@ -110,11 +115,12 @@ def breakdown(
 ) -> duckdb.DuckDBPyRelation:
     """Sum requests, tokens and spend by a dimension, and by day or week when a grain is given.
 
-    `where` keeps the requests that have one of the values it gives, `ranges` those whose day, or
-    whose session's measure, is within its bounds, inclusive; a bound of None is open.
+    `where` keeps the requests that have one of the values it gives, `ranges` those whose day,
+    fill or estimated share, or whose session's measure, is within its bounds, inclusive; a bound
+    of None is open.
     """
     where, ranges = dict(where or {}), dict(ranges or {})
-    known = {dimension, *where} <= set(DIMENSIONS) and set(ranges) <= {*MEASURES, "day"}
+    known = {dimension, *where} <= set(DIMENSIONS) and set(ranges) <= {*MEASURES, *LEVELS}
     if not known or grain not in {None, "day", "week"}:
         message = f"unknown dimension, grain or measure in {dimension}, {grain}, {where}, {ranges}"
         raise ValueError(message)
@@ -124,7 +130,7 @@ def breakdown(
         ("requests", column(name).isin(*map(constant, values))) for name, values in where.items()
     ]
     for name, (low, high) in ranges.items():
-        table = "requests" if name == "day" else "sessions"
+        table = "requests" if name in LEVELS else "sessions"
         conditions += [(table, column(name) >= constant(low))] if low is not None else []
         conditions += [(table, column(name) <= constant(high))] if high is not None else []
     for table, condition in conditions:

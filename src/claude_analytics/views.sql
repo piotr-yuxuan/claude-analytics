@@ -294,19 +294,57 @@ select message_id, (epoch_ms(time) - epoch_ms(lag(time) over thread)) / 1000 as 
 from counted_responses
 window thread as (partition by session, agent order by time, message_id);
 
--- Request: each request with its spend, pause, thread, project, language and time parts.
+-- fill: a request's input total over its model's context window; null without one.
+create view fills as
+select r.message_id, r.input_total / w.tokens as fill
+from counted_responses as r left join context_windows as w using (model);
+
+-- active time: the seconds since the account's previous request, of any session or thread, when
+-- at most five minutes, else none.
+create view active_times as
+select message_id, if(gap <= 300, gap, 0) as active_seconds
+from (select message_id,
+          (epoch_ms(time) - epoch_ms(lag(time) over (order by time, message_id))) / 1000 as gap
+      from counted_responses);
+
+-- Request: each request with its spend, pause, thread, project, language, time parts, fill,
+-- estimated shares and active time.
 create view requests as
 select r.*, s.spend, s.spend is not null as priced, p.pause, p.previous_input_total,
     t.kind as thread_kind, t.agent_type, t.workflow, t.label as workflow_label,
     t.phase as workflow_phase, b.project, l.language, c.day, c.week, c.hour, c.weekday,
-    c.weekday_number
+    c.weekday_number, f.fill, e.five_hour_share, e.seven_day_share, a.active_seconds
 from counted_responses as r
 join spend as s using (message_id)
 join pauses as p using (message_id)
 join languages as l using (message_id)
 join calendar as c using (message_id)
+join fills as f using (message_id)
+join active_times as a using (message_id)
+left join estimated_shares as e using (message_id)
 join session_starts as b using (session)
 left join threads as t using (session, agent);
+
+-- band: for each floor of 50 to 99%, the requests whose estimated share of a limit, or whose fill,
+-- is at or above it: their count, their spend and how many lack a price or an output, their
+-- active hours and sessions; a floor that no request reaches holds none.
+create view bands as
+with scales(scale) as (
+    values ('five_hour'), ('seven_day'), ('fill')
+), levels as (
+    select r.*, s.scale, case s.scale when 'fill' then r.fill
+        when 'five_hour' then r.five_hour_share else r.seven_day_share end as level
+    from requests as r, scales as s
+)
+select s.scale, f.floor, count(l.message_id) as requests,
+    if(count(l.message_id) = 0, 0, sum(l.spend)) as spend,
+    count(*) filter (not l.priced or not l.output_known) as lacking,
+    coalesce(sum(l.active_seconds), 0) / 3600 as active_hours,
+    count(distinct l.session) as sessions
+from scales as s
+cross join (values (50), (70), (80), (90), (95), (97), (98), (99)) as f(floor)
+left join levels as l on l.scale = s.scale and l.level >= f.floor / 100
+group by s.scale, f.floor;
 
 -- rewrite: in a request after a pause longer than its writes' lifetime, the tokens that it
 -- writes beyond its input's growth since the previous request, and their spend.
