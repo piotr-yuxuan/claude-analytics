@@ -121,7 +121,7 @@ qualify row_number() over (partition by uuid order by beginning, ending, session
 -- the states of extra usage they state.
 create view hits as
 select kind, resets_at as reset, min(time) as first_refusal,
-    epoch(resets_at - min(time)) / 3600 as hours, count(*) as refusals,
+    (epoch(resets_at) - epoch(min(time))) / 3600 as hours, count(*) as refusals,
     count(distinct session) as sessions, count(distinct (session, agent)) as threads,
     string_agg(distinct concat_ws(', ',
         case using_overage when true then 'on' when false then 'off' end,
@@ -143,7 +143,8 @@ with recursive times as materialized (
     select reset, lag(reset) over (order by reset) as previous from named where kind = 'seven_day'
 ), weeks as (
     select coalesce(w.reset, l.latest) as anchor, w.previous,
-        anchor + to_hours(168 * (floor(epoch(t.time - anchor) / 604800) + 1)::bigint) as finish
+        anchor + to_hours(168 * (floor((epoch(t.time) - epoch(anchor)) / 604800) + 1)::bigint)
+        as finish
     from times as t asof left join weekly as w on t.time < w.reset,
         (select max(reset) as latest from weekly) as l
     where l.latest is not null
@@ -239,7 +240,7 @@ with blocked as (
     select kind, kind || ' cycle', start, finish from cycles
 )
 select p.grain, p.start, p.finish,
-    sum(epoch(least(b.finish, p.finish) - greatest(b.start, p.start))) / 3600 as hours
+    sum(epoch(least(b.finish, p.finish)) - epoch(greatest(b.start, p.start))) / 3600 as hours
 from periods as p
 join blocked as b
     on b.kind is not distinct from p.kind and b.start < p.finish and p.start < b.finish
@@ -248,7 +249,7 @@ group by p.grain, p.start, p.finish;
 -- time blocked of each session that a hit refused: its hits, refusals in them, and hours.
 create view blocked_sessions as
 select session, count(distinct (kind, resets_at)) as hits, count(*) as refusals,
-    (select sum(epoch(b.finish - b.start)) / 3600 from blocked_spans as b
+    (select sum(epoch(b.finish) - epoch(b.start)) / 3600 from blocked_spans as b
      where b.session = r.session) as hours
 from refusals as r where resets_at is not null group by session;
 

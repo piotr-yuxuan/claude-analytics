@@ -227,6 +227,16 @@ def test_blocked_by_cycle(tmp_path: Path) -> None:
     assert rows == [("five_hour cycle", "10 16:30", 45), ("seven_day cycle", "15 08:00", 720)]
 
 
+def test_blocked_dst_day(tmp_path: Path) -> None:
+    """In Paris, 2026-10-25 lasts 25 hours, all blocked by a hit across it."""
+    refused = refusal("u1", "seven_day", "2026-10-24T22:00", "2026-10-25T23:00")
+    write(tmp_path / "claude", MAIN, assistant("m1", at="2026-10-24T21:00"), refused)
+    collect(tmp_path / "claude", tmp_path / "data")
+    paris = store.connect(tmp_path / "data", periods=store.Periods("Europe/Paris"))
+    sql = "select strftime(start, '%d'), hours from blocked_periods where grain = 'day'"
+    assert paris.sql(sql).fetchall() == [("25", 25)]
+
+
 def test_blocked_billing_period(tmp_path: Path) -> None:
     """The billing day 31: 4 hours in the period begun on 10-31, 8 in that from 11-30 to 12-31."""
     refused = refusal("u1", "seven_day", "2026-11-29T20:00", "2026-11-30T08:00")
