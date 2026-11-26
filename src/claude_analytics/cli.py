@@ -13,6 +13,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from claude_analytics import run, store
 
+BILLING_DAY = "the day of the month a billing period begins, else $CLAUDE_ANALYTICS_BILLING_DAY"
+
 
 def main(argv: list[str] | None = None) -> int:
     """Run the command that the arguments name, and return its status."""
@@ -27,13 +29,15 @@ def main(argv: list[str] | None = None) -> int:
     for command in (collect, report):
         command.add_argument("--data-dir", help="where runs go, else $CLAUDE_ANALYTICS_DATA_DIR")
         command.add_argument("--tz", metavar="ZONE", help="the time zone of days and hours")
+        command.add_argument("--billing-day", type=int, metavar="DAY", help=BILLING_DAY)
     arguments = parser.parse_args(argv)
     try:
         if arguments.tz:
             ZoneInfo(arguments.tz)
+        periods = store.Periods(arguments.tz, store.billing_day(arguments.billing_day))
         data = store.data_dir(arguments.data_dir)
         if arguments.command == "report":
-            sys.stdout.write(f"{run.rebuild(data, zone=arguments.tz)}\n")
+            sys.stdout.write(f"{run.rebuild(data, periods=periods)}\n")
             return 0
         claude = Path(
             arguments.claude_dir or os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
@@ -41,9 +45,7 @@ def main(argv: list[str] | None = None) -> int:
         if not (claude / "projects").is_dir():
             message = f"no projects folder in {claude}"
             raise NotADirectoryError(message)
-        folder, manifest = run.collect(
-            claude, data, settle=arguments.settle * 60, zone=arguments.tz
-        )
+        folder, manifest = run.collect(claude, data, settle=arguments.settle * 60, periods=periods)
     except (OSError, ValueError, ZoneInfoNotFoundError) as error:
         sys.stderr.write(f"claude-analytics: {error}\n")
         return 2

@@ -47,6 +47,10 @@ create view stored_titles as
 select * from facts_titles
 qualify row_number() over (partition by path, byte_offset order by run desc) = 1;
 
+create view stored_refusals as
+select * from facts_refusals
+qualify row_number() over (partition by path, uuid order by run desc) = 1;
+
 -- Session: the times of the first and last records that name it, and its project, the working
 -- directory of its first record cut before a worktree's marker. Forks copy their parent's
 -- records with their times: of two sessions that began at once, the one that ended first is
@@ -63,6 +67,8 @@ select r.*, r.input_tokens + r.cache_write_5m + r.cache_write_1h + r.cache_read 
 from stored_responses as r join session_starts as s using (session)
 qualify row_number() over (
     partition by r.message_id order by s.beginning, s.ending, r.session, r.path) = 1;
+-- Counted once for the connection: the views below read the table, not the window above.
+create temp table counted_responses as from counted_responses;
 
 -- Thread: each thread once, as transcripts that copy one repeat it.
 create view threads as
@@ -93,6 +99,162 @@ select message_id,
              coalesce(output_tokens, 0)) as spend
 from counted_responses;
 
+-- estimated spend: each request's, its output counted while unknown at the mean known output of
+-- its model, else as none; null without a price.
+create view estimated_spends as
+with typical as (select model, avg(output_tokens) as output from counted_responses
+    where output_known group by model)
+select r.message_id, r.time,
+    spend_of(r.model, r.speed, r.input_tokens, r.cache_write_5m, r.cache_write_1h, r.cache_read,
+             coalesce(r.output_tokens, t.output, 0)) as estimated_spend
+from counted_responses as r left join typical as t using (model);
+
+-- Limit: each refusal once, in the session that began first of those whose records hold it, a
+-- session without a request beginning at its first refusal.
+create view refusals as
+select * exclude (beginning, ending) from (
+    select r.*, coalesce(s.beginning, min(r.time) over own) as beginning,
+        coalesce(s.ending, max(r.time) over own) as ending
+    from stored_refusals as r left join session_starts as s using (session)
+    window own as (partition by r.session))
+qualify row_number() over (partition by uuid order by beginning, ending, session, path) = 1;
+
+-- hit: the refusals of one limit that name one reset, the hours from the first to the reset, and
+-- the states of extra usage they state.
+create view hits as
+select kind, resets_at as reset, min(time) as first_refusal,
+    (epoch(resets_at) - epoch(min(time))) / 3600 as hours, count(*) as refusals,
+    count(distinct session) as sessions, count(distinct (session, agent)) as threads,
+    string_agg(distinct concat_ws(', ',
+        case using_overage when true then 'on' when false then 'off' end,
+        overage_status, overage_disabled_reason), '; ') as extra_usage
+from refusals where resets_at is not null group by kind, resets_at;
+
+-- cycle: of each limit whose refusals name a reset, the spans in which it counts what requests
+-- use, from the requests of every session and thread. Weekly: the seven days that end at a named
+-- reset or a whole number of weeks before the next, never before the one before it; after the
+-- latest, a whole number of weeks after it. Five-hourly, a chain from the first request: five
+-- hours from the first request at or after the last cycle's end, cut short where a cycle that
+-- ends at a named reset begins, or that cycle when the request lies in it.
+create view cycles as
+with recursive times as materialized (
+    select distinct time from counted_responses
+), named as (
+    select distinct kind, resets_at as reset from refusals where resets_at is not null
+), weekly as (
+    select reset, lag(reset) over (order by reset) as previous from named where kind = 'seven_day'
+), weeks as (
+    select coalesce(w.reset, l.latest) as anchor, w.previous,
+        anchor + to_hours(168 * (floor((epoch(t.time) - epoch(anchor)) / 604800) + 1)::bigint)
+        as finish
+    from times as t asof left join weekly as w on t.time < w.reset,
+        (select max(reset) as latest from weekly) as l
+    where l.latest is not null
+), chain(start, finish) as (
+    select null::timestamptz, '-infinity'::timestamptz
+    where exists (from named where kind = 'five_hour')
+    union all
+    select least(t.time, n.reset - interval 5 hour), if(n.reset - interval 5 hour <= t.time,
+        n.reset, least(t.time + interval 5 hour, n.reset - interval 5 hour))
+    from chain,
+    lateral (select min(time) as time from times where time >= chain.finish) as t,
+    lateral (select min(reset) as reset from named where kind = 'five_hour' and reset > t.time) as n
+    where t.time is not null
+), spans as (
+    select distinct 'seven_day' as kind, greatest(finish - interval 168 hour, previous) as start,
+        finish from weeks
+    union all
+    select 'five_hour', start, finish from chain where start is not null
+)
+select s.*, exists (from hits as h where h.kind = s.kind and h.first_refusal >= s.start
+    and h.first_refusal < s.finish) as hit
+from spans as s;
+
+-- allowance: of each limit, the median of its hits' amounts, each the estimated spend of the
+-- requests of the cycle that holds the hit's first refusal, before it; with the hits it rests on,
+-- and the lowest and highest amounts over it.
+create view allowances as
+select kind, median(amount) as allowance, count(*) as hits,
+    min(amount) / median(amount) as lowest, max(amount) / median(amount) as highest
+from (select h.kind, sum(e.estimated_spend) as amount from hits as h
+    join cycles as c
+        on c.kind = h.kind and h.first_refusal >= c.start and h.first_refusal < c.finish
+    join estimated_spends as e on e.time >= c.start and e.time < h.first_refusal
+    group by h.kind, h.reset)
+group by kind;
+
+-- estimated share: of each request, for each limit with an allowance, the estimated spend of the
+-- requests of its cycle before it, over the allowance.
+create view estimated_shares as
+select message_id, max(share) filter (kind = 'five_hour') as five_hour_share,
+    max(share) filter (kind = 'seven_day') as seven_day_share
+from (select e.message_id, c.kind, coalesce(sum(e.estimated_spend) over (
+        partition by c.kind, c.start order by e.time, e.message_id
+        rows between unbounded preceding and 1 preceding), 0) / a.allowance as share
+    from estimated_spends as e join cycles as c on e.time >= c.start and e.time < c.finish
+    join allowances as a using (kind))
+group by message_id;
+
+-- time blocked: the spans from hits' first refusals to their resets, overlaps merged, of all hits,
+-- of each limit's, and of each session's from its first refusal in each hit that refused it.
+create view blocked_spans as
+with spans as (
+    select unnest([kind, null]) as kind, null as session, first_refusal as start,
+        reset as finish from hits
+    union all
+    select null, session, min(time), resets_at from refusals where resets_at is not null
+    group by session, kind, resets_at
+), marked as (
+    select *, coalesce(start > max(finish) over (
+        partition by kind, session order by start, finish
+        rows between unbounded preceding and 1 preceding), true) as fresh
+    from spans
+)
+select kind, session, min(start) as start, max(finish) as finish
+from (select *, sum(fresh::int) over (
+          partition by kind, session order by start, finish rows unbounded preceding) as island
+      from marked)
+group by kind, session, island;
+
+-- time blocked in each period: of a cycle, by its own limit's hits; of a day, a week from Monday,
+-- a month or a billing period, in the connection's time zone, by all hits. A billing period begins
+-- at midnight on the day `billing_day` of a month, or its last day when shorter; none without it.
+create view blocked_periods as
+with blocked as (
+    select * from blocked_spans where session is null
+), calendar as (
+    select grain, unnest(generate_series(
+        date_trunc(grain, min(start)) - step, max(finish) + step, step)) as start
+    from blocked,
+        (values ('day', interval 1 day), ('week', interval 7 day), ('month', interval 1 month))
+        as g(grain, step)
+    group by grain, step
+), periods as (
+    select null as kind, grain, start,
+        lead(start) over (partition by grain order by start) as finish
+    from calendar
+    union all
+    select null, 'billing period', start, lead(start) over (order by start)
+    from (select start + (least(getvariable('billing_day'), day(last_day(start))) - 1)
+                 * interval 1 day as start
+          from calendar where grain = 'month' and getvariable('billing_day') is not null)
+    union all
+    select kind, kind || ' cycle', start, finish from cycles
+)
+select p.grain, p.start, p.finish,
+    sum(epoch(least(b.finish, p.finish)) - epoch(greatest(b.start, p.start))) / 3600 as hours
+from periods as p
+join blocked as b
+    on b.kind is not distinct from p.kind and b.start < p.finish and p.start < b.finish
+group by p.grain, p.start, p.finish;
+
+-- time blocked of each session that a hit refused: its hits, refusals in them, and hours.
+create view blocked_sessions as
+select session, count(distinct (kind, resets_at)) as hits, count(*) as refusals,
+    (select sum(epoch(b.finish) - epoch(b.start)) / 3600 from blocked_spans as b
+     where b.session = r.session) as hours
+from refusals as r where resets_at is not null group by session;
+
 -- language: of the last file with a listed extension that a call of its thread named before it.
 create view languages as
 select r.message_id, coalesce(c.language, 'none') as language
@@ -113,19 +275,58 @@ select message_id, (epoch_ms(time) - epoch_ms(lag(time) over thread)) / 1000 as 
 from counted_responses
 window thread as (partition by session, agent order by time, message_id);
 
--- Request: each request with its spend, pause, thread, project, language and time parts.
+-- fill: a request's input total over its model's context window; null without one.
+create view fills as
+select r.message_id, r.input_total / w.tokens as fill
+from counted_responses as r left join context_windows as w using (model);
+
+-- active time: the seconds since the account's previous request, of any session or thread, when
+-- at most five minutes, else none.
+create view active_times as
+select message_id, if(gap <= 300, gap, 0) as active_seconds
+from (select message_id, (epoch_ms(time) - epoch_ms(lag(time) over (order by time, message_id)))
+          / 1000 as gap from counted_responses);
+
+-- Request: each request with its spend, pause, thread, project, language, time parts, fill,
+-- estimated shares and active time.
 create view requests as
 select r.*, s.spend, s.spend is not null as priced, p.pause, p.previous_input_total,
     t.kind as thread_kind, t.agent_type, t.workflow, t.label as workflow_label,
     t.phase as workflow_phase, b.project, l.language, c.day, c.week, c.hour, c.weekday,
-    c.weekday_number
+    c.weekday_number, f.fill, e.five_hour_share, e.seven_day_share, a.active_seconds
 from counted_responses as r
 join spend as s using (message_id)
 join pauses as p using (message_id)
 join languages as l using (message_id)
 join calendar as c using (message_id)
+join fills as f using (message_id)
+join active_times as a using (message_id)
+left join estimated_shares as e using (message_id)
 join session_starts as b using (session)
 left join threads as t using (session, agent);
+
+-- Cycles and requests, computed once for the connection before the views over requests, as
+-- the views at the end of this file are.
+create temp table cycles as from cycles;
+create temp table requests as from requests;
+
+-- band: for each floor of 50 to 99%, the requests whose estimated share of a limit, or whose fill,
+-- is at or above it: their count, their spend and how many lack a price or an output, their
+-- active hours and sessions; a floor that no request reaches holds none.
+create view bands as
+with scales(scale) as (values ('five_hour'), ('seven_day'), ('fill')), levels as (
+    select r.*, s.scale, case s.scale when 'fill' then r.fill
+        when 'five_hour' then r.five_hour_share else r.seven_day_share end as level
+    from requests as r, scales as s
+)
+select s.scale, f.floor, count(l.message_id) as requests,
+    if(count(l.message_id) = 0, 0, sum(l.spend)) as spend,
+    count(*) filter (not l.priced or not l.output_known) as lacking,
+    coalesce(sum(l.active_seconds), 0) / 3600 as active_hours, count(distinct l.session) as sessions
+from scales as s
+cross join (values (50), (70), (80), (90), (95), (97), (98), (99)) as f(floor)
+left join levels as l on l.scale = s.scale and l.level >= f.floor / 100
+group by s.scale, f.floor;
 
 -- rewrite: in a request after a pause longer than its writes' lifetime, the tokens that it
 -- writes beyond its input's growth since the previous request, and their spend.
@@ -220,6 +421,5 @@ from counted_responses;
 
 -- The views that the report and the notebook ask most, computed once for the connection: a
 -- temporary table of each one's name stands for it, and the views over it read the table.
-create temp table requests as from requests;
 create temp table calls as from calls;
 create temp table sessions as from sessions;

@@ -63,10 +63,13 @@ Thread    the requests of a session that extend one context: the main one or an 
 Request   one request that a thread sends to the model, with its response and usage
 Call      one use of a tool: its tool, server, target, sizes, status and duration
 Price     what a million tokens of each kind cost on a model, at list price
+Limit     a usage limit of the account: its kind, its refusals and the resets they name
+Context window  the most tokens that one request may hold on a model, response included
 ```
 
 Words to avoid: agent and subagent, for a thread; message, prompt or call, for a
-request; cost alone, bill and usage, for spend; snapshot or sync, for a run.
+request; cost alone, bill and usage, for spend; snapshot or sync, for a run; session or
+window, for a cycle.
 
 ## Layout
 
@@ -76,7 +79,8 @@ docs/decisions.md    what the tool is for: reader, rulings, promises, scope, que
 docs/concepts.md     the kernel, its derived terms, and scenarios with their verdicts
 docs/work/           plans, their checks and notes, and the roadmap; not tracked
 src/claude_analytics/
-                     the package; prices.toml, the list prices with their source
+                     the package; prices.toml, the list prices with their source, and
+                     context_windows.toml, the context windows with theirs
 notebooks/explore.py the marimo notebook
 tests/               the tests, each building its own synthetic Claude directory
 ```

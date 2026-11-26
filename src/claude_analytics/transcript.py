@@ -7,7 +7,7 @@ import contextlib
 import json
 import re
 import shlex
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -25,6 +25,9 @@ PATTERNS = (
 API_REQUEST = b'{"type":"api-request",'
 RECORD = re.compile(rb'"type"\s*:\s*"(?:assistant|user|custom-title)"')
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+# A limit's kind, or the status or reason of extra usage, that a refusal gives as a label.
+LABEL = re.compile(r"[a-z0-9_]{1,64}")
+WEEK = 7 * 24 * 60 * 60
 FILE_KEYS = ("file_path", "notebook_path", "filePath")
 TEXT, COUNT, TIME = pa.string(), pa.int64(), pa.timestamp("ms", tz="UTC")
 THREAD = ("agent", "kind", "agent_type", "description", "spawning_call", "workflow", "label")
@@ -63,7 +66,17 @@ SCHEMAS = {
     ),
     "threads": pa.schema([(name, TEXT) for name in ("session", *THREAD, "phase")]),
     "titles": pa.schema([("session", TEXT), ("title", TEXT), ("byte_offset", COUNT)]),
+    "refusals": pa.schema(
+        [
+            *[(name, TEXT) for name in ("uuid", "session", "agent", "kind")],
+            *[(name, TIME) for name in ("time", "resets_at")],
+            ("using_overage", pa.bool_()),
+            *[(name, TEXT) for name in ("overage_status", "overage_disabled_reason")],
+        ]
+    ),
 }
+# The facts version that added each table written since the first.
+SINCE = {"refusals": 2}
 
 
 def text(value: object) -> str | None:
@@ -257,6 +270,35 @@ def results(record: dict) -> list[dict]:
     ]
 
 
+def refusals(record: dict, session: str, agent: str) -> list[dict]:
+    """Read an API error's record of `rate_limit` whose state names a limit's kind into a refusal.
+
+    A kind, status or reason is kept only as a label; a reset, as seconds after the refusal, a
+    week at most.
+    """
+    if record.get("isApiErrorMessage") is not True or record.get("error") != "rate_limit":
+        return []
+    given = mapping(record.get("quotaLimits")) or mapping(
+        mapping(record.get("apiErrorParams")).get("rate_limit_info")
+    )
+    labels = {
+        name: value if isinstance(value, str) and LABEL.fullmatch(value) else None
+        for name, key in (
+            ("kind", "rateLimitType"),
+            ("overage_status", "overageStatus"),
+            ("overage_disabled_reason", "overageDisabledReason"),
+        )
+        for value in [given.get(key)]
+    }
+    time, reset = moment(record.get("timestamp")), given.get("resetsAt")
+    named = isinstance(reset, int) and time is not None and 0 < reset - time.timestamp() <= WEEK
+    using, uuid = given.get("isUsingOverage"), text(record.get("uuid"))
+    row = {"uuid": uuid, "session": session, "agent": agent, "time": time} | labels
+    row["resets_at"] = datetime.fromtimestamp(reset, UTC) if named else None
+    row["using_overage"] = using if isinstance(using, bool) else None
+    return [row] if labels["kind"] and uuid else []
+
+
 def facts(path: Path, chunk: bytes, offset: int) -> dict[str, list[dict]]:
     """Read the complete lines of a chunk of a transcript into rows, by table.
 
@@ -273,6 +315,7 @@ def facts(path: Path, chunk: bytes, offset: int) -> dict[str, list[dict]]:
         start, position = position, position + len(line)
         record = mapping(json.loads(line)) if RECORD.search(line) else {}
         session, title = text(record.get("sessionId")) or own, text(record.get("customTitle"))
+        rows["refusals"] += refusals(record, session, agent)
         # An API error's record, and any response that Claude Code writes itself, is no request.
         synthetic = mapping(record.get("message")).get("model") == "<synthetic>"
         synthetic |= record.get("isApiErrorMessage") is True

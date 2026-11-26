@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 # The version of the facts that the code writes: a run of another version reads all again.
-FACTS_VERSION = 1
+FACTS_VERSION = 2
 FINGERPRINT = 4096
 REPORT = "report.html"
 
@@ -71,14 +71,19 @@ def read(path: Path, mark: dict | None, *, idle: float, now: float) -> tuple[dic
 
 
 def collect(
-    claude: Path, data: Path, *, settle: float, zone: str | None = None, now: datetime | None = None
+    claude: Path,
+    data: Path,
+    *,
+    settle: float,
+    periods: store.Periods | None = None,
+    now: datetime | None = None,
 ) -> tuple[Path, dict]:
     """Make a run of a Claude directory's transcripts in a data directory: its folder, manifest.
 
     A transcript is idle once unmodified for `settle` seconds. Raise OSError when the lock is
     held or a folder of the run's id exists; a transcript that cannot be read fails its own row.
     """
-    began = now or datetime.now(UTC)
+    began, (zone, day) = now or datetime.now(UTC), periods or store.Periods()
     with locked(data):
         for folder in (data / "runs").glob("*/"):
             if folder.name.endswith(PARTIAL) or not (folder / MANIFEST).exists():
@@ -103,31 +108,37 @@ def collect(
                 tables[table] += [
                     row | {"run": folder.name, "path": relative} for row in table_rows
                 ]
-        for table, schema in transcript.SCHEMAS.items():
-            full = schema.append(pa.field("run", pa.string())).append(pa.field("path", pa.string()))
-            pq.write_table(pa.Table.from_pylist(tables[table], full), partial / f"{table}.parquet")
+        for table, schema in store.STORED.items():
+            rows = pa.Table.from_pylist(tables[table], schema)
+            pq.write_table(rows, partial / f"{table}.parquet")
+        options = {
+            "claude_dir": str(claude),
+            "settle_seconds": settle,
+            "tz": zone,
+            "billing_day": day,
+        }
         manifest = {
             "id": folder.name,
             "start": began.isoformat(),
             "end": datetime.now(UTC).isoformat(),
-            "options": {"claude_dir": str(claude), "settle_seconds": settle, "tz": zone},
+            "options": options,
             "facts_version": FACTS_VERSION,
             "transcripts": entries,
             "added": {table: len(rows) for table, rows in tables.items()},
         }
         (partial / MANIFEST).write_text(json.dumps(manifest, indent=1), encoding="utf-8")
-        with store.connect(data, making=partial, zone=zone) as connection:
+        with store.connect(data, making=partial, periods=periods) as connection:
             (partial / REPORT).write_text(report.render(connection), encoding="utf-8")
         partial.rename(folder)
     return folder, manifest
 
 
-def rebuild(data: Path, *, zone: str | None = None) -> Path:
+def rebuild(data: Path, *, periods: store.Periods | None = None) -> Path:
     """Build the latest run's report again from the whole store, as after a change of the code."""
     if not run_folders(data):
         message = f"no run in {data / 'runs'}"
         raise FileNotFoundError(message)
-    with locked(data), store.connect(data, zone=zone) as connection:
+    with locked(data), store.connect(data, periods=periods) as connection:
         latest = run_folders(data)[-1]
         (latest / REPORT).write_text(report.render(connection), encoding="utf-8")
     return latest

@@ -74,13 +74,10 @@ TOTALS = (
     "sum(cache_write_1h), sum(cache_read), sum(output_tokens), sum(thinking_tokens) "
     "from requests"
 )
-# Requests whose output is unknown: their input's spend, and their output's at the mean of the
-# known outputs of their model.
+# Requests whose output is unknown: their input's spend, and what their estimated spend adds.
 LEFT_OUT = (
-    "with typical as (select model, avg(output_tokens) as output from requests "
-    "where output_known group by model) "
-    "select count(*), sum(r.spend), sum(spend_of(r.model, r.speed, 0, 0, 0, 0, t.output)) "
-    "from requests as r left join typical as t using (model) where not r.output_known"
+    "select count(*), sum(r.spend), sum(e.estimated_spend - r.spend) from requests as r "
+    "join estimated_spends as e using (message_id) where not r.output_known"
 )
 # Spend by day, the days without a request at none.
 DAYS = (
@@ -90,6 +87,40 @@ DAYS = (
 )
 KINDS = ("Input, uncached", "Cache write, 5 minutes", "Cache write, 1 hour", "Cache read")
 KINDS += ("Output, as known", "Thinking, as known")
+LIMITS = ("five_hour", "seven_day")
+FLOORS = (50, 70, 80, 90, 95, 97, 98, 99)
+# A band's figures, as their ids name them and as their headings do.
+BAND_IDS = ("requests", "spend", "lacking", "active-hours", "sessions")
+BAND_HEADERS = ("Requests", "Spend at list price", "Unpriced or output unknown")
+BAND_HEADERS += ("Active hours", "Sessions")
+HIT_HEADERS = ("Limit", "First refusal", "Reset", "Hours blocked", "Refusals", "Sessions")
+HIT_HEADERS += ("Threads", "Extra usage, as refusals state it")
+# Time blocked in each period, by month, billing period, week, cycle and day.
+PERIODS = (
+    "select grain, strftime(start, '%Y-%m-%d %H:%M'), strftime(finish, '%Y-%m-%d %H:%M'), "
+    "hours from blocked_periods order by list_position(['month', 'billing period', 'week', "
+    "'five_hour cycle', 'seven_day cycle', 'day'], grain), start"
+)
+REFUSED = (
+    "select strftime(s.beginning, '%Y-%m-%d %H:%M'), s.project, s.title, b.hits, b.refusals, "
+    "b.hours from blocked_sessions as b left join sessions as s using (session) "
+    "order by b.hours desc limit 30"
+)
+ASSUMED = (
+    "Allowances and shares are estimates in list-price dollars, assuming that this machine's "
+    "requests count against one account's limits and nothing else does (claude.ai, other "
+    "machines and API keys go unseen), that a limit weighs models and tokens as list prices do, "
+    "that it did not change, and that an unknown output was its model's mean; between hits, a "
+    "five-hour cycle begins at this machine's first request after the cycle before."
+)
+UNSET = "Give the billing day with --billing-day DAY or $CLAUDE_ANALYTICS_BILLING_DAY."
+BLOCKED = "from each hit's first refusal to its reset, overlaps counted once"
+UNSEEN = "the transcripts do not show which requests ran on it"
+NO_HIT = "no cycle, allowance or estimated share"
+FILLED = (
+    "A request's input total over its model's context window, which holds its response too: "
+    "inputs stay below the window by their responses' room, so the top floors may stay empty."
+)
 
 
 def show(value: object, kind: str) -> str:
@@ -123,12 +154,36 @@ def table(
 
 
 def tile(label: str, value: str, ident: str, note: str = "") -> str:
-    """Show one figure under its label, the figure with an id by which it can be read."""
+    """Show one figure under its label, the figure and its note with ids by which they are read."""
     size = "value hero" if ident == "total-spend" else "value"
     return (
         f'<div class="tile"><p class="label">{escape(label)}</p>'
         f'<p class="{size}" id="{escape(ident)}">{escape(value)}</p>'
-        f'<p class="note">{escape(note)}</p></div>'
+        f'<p class="note" id="{escape(ident)}-note">{escape(note)}</p></div>'
+    )
+
+
+def band_table(connection: duckdb.DuckDBPyConnection, scale: str) -> str:
+    """Lay out the bands of an estimated share or of fill, every floor, each figure with an id."""
+    sql = "select floor, requests, spend, lacking, active_hours, sessions from bands "
+    rows = connection.execute(sql + "where scale = ?", [scale]).fetchall()
+    found = {floor: row for floor, *row in rows}
+    label = "Fill" if scale == "fill" else f"Share of {scale}, estimated"
+    head = "".join(f"<th>{escape(name)}</th>" for name in (f"{label}, at least", *BAND_HEADERS))
+    body = "".join(
+        f"<tr><td>{floor}%</td>"
+        + "".join(
+            f'<td class="n" id="band-{scale}-{floor}-{name}">'
+            f"{'at least ' if name == 'spend' and row[2] else ''}{escape(show(value, kind))}</td>"
+            for name, kind, value in zip(BAND_IDS, "#$#s#", row, strict=True)
+        )
+        + "</tr>"
+        for floor in FLOORS
+        for row in [found.get(floor, [0] * len(BAND_IDS))]
+    )
+    return (
+        f'<div class="scroll"><table><thead><tr>{head}</tr></thead>'
+        f"<tbody>{body}</tbody></table></div>"
     )
 
 
@@ -216,6 +271,27 @@ def render(connection: duckdb.DuckDBPyConnection) -> str:
     ).fetchall()
     [(left_out, input_spend, estimate)] = ask(LEFT_OUT).fetchall()
     [(unread,)] = ask("select count(*) from transcripts where status = 'failed'").fetchall()
+    hits = ask(
+        "select kind, strftime(first_refusal, '%Y-%m-%d %H:%M'), "
+        "strftime(reset, '%Y-%m-%d %H:%M'), hours, refusals, sessions, threads, extra_usage "
+        "from hits order by first_refusal"
+    ).fetchall()
+    ended = ask("select kind, count(*) filter (hit), count(*) from cycles group by 1 order by 1")
+    [(refused, stated_on, stated_off, reasons)] = ask(
+        "select count(*), count(*) filter (using_overage), count(*) filter (not using_overage), "
+        "string_agg(distinct overage_disabled_reason, ', ') from refusals"
+    ).fetchall()
+    allowed = {
+        kind: (
+            show(allowance, "$"),
+            f"resting on {count:,} hit{'s' * (count > 1)}, from {low:.0%} to {high:.0%} of it",
+        )
+        for kind, allowance, count, low, high in ask("from allowances").fetchall()
+    }
+    [(billing_day, blocked, unfilled, unwindowed)] = ask(
+        "select getvariable('billing_day'), (select sum(hours) from blocked_periods where grain = "
+        "'day'), count(*), string_agg(distinct model, ', ') from requests where fill is null"
+    ).fetchall()
     lifetimes = ask(
         "select scope, actual, change, alternative, saving from savings "
         "where rule = 'lifetime' order by scope = 'all' desc, actual desc"
@@ -291,6 +367,25 @@ def render(connection: duckdb.DuckDBPyConnection) -> str:
             f"{show(input_spend, '$')} is counted",
         ),
     ]
+    stated = "every refusal" if stated_off == refused else f"{stated_off:,} of {refused:,} refusals"
+    usage, note = (
+        ("on", f"{stated_on:,} of {refused:,} refusals stated it on; {UNSEEN}")
+        if stated_on
+        else ("off", f"{stated} stated it off" + (f", for {reasons}" if reasons else ""))
+        if refused
+        else ("none", "no refusal")
+    )
+    endings = ", ".join(f"{kind} {hit:,} of {total:,}" for kind, hit, total in ended.fetchall())
+    limits = [
+        tile("Hits", show(len(hits), "#"), "hits", f"cycles ended in a hit: {endings or 'none'}"),
+        tile("Time blocked, hours", show(blocked or 0, "s"), "time-blocked", BLOCKED),
+        tile("Extra usage, as refusals state it", usage, "extra-usage", note),
+        *(
+            tile(f"Allowance of {kind}, estimated", value, f"allowance-{kind}", why)
+            for kind in LIMITS
+            for value, why in [allowed.get(kind, ("none", f"no hit of {kind}: {NO_HIT}"))]
+        ),
+    ]
     parts = [
         "<h1>Where Claude Code's tokens went</h1>",
         section(
@@ -334,6 +429,40 @@ def render(connection: duckdb.DuckDBPyConnection) -> str:
                 ).fetchall(),
                 "t#$k",
             ),
+        ),
+        section(
+            "Usage limits",
+            f'<p class="lead">{escape(ASSUMED)}</p>',
+            f'<div class="tiles">{"".join(limits)}</div>',
+            "<h3>Hits</h3>",
+            table(HIT_HEADERS, hits, "ttts###t"),
+            "<h3>Time blocked by period</h3>",
+            "" if billing_day else f'<p class="lead">{escape(UNSET)}</p>',
+            table(("Period", "Begins", "Ends", "Hours"), ask(PERIODS).fetchall(), "ttts"),
+            "<h3>Sessions that a limit refused</h3>",
+            table(
+                ("Began", "Project", "Title", "Hits", "Refusals", "Hours blocked"),
+                ask(REFUSED).fetchall(),
+                "ttt##s",
+            ),
+            *(
+                f"<h3>Work by estimated share of {kind}</h3>" + band_table(connection, kind)
+                for kind in LIMITS
+                if kind in allowed
+            ),
+        ),
+        section(
+            "Context fill",
+            f'<p class="lead">{escape(FILLED)}</p>',
+            '<div class="tiles">'
+            + tile(
+                "Fill unknown",
+                show(unfilled, "#"),
+                "fill-unknown",
+                f"models without a context window: {unwindowed or 'none'}",
+            )
+            + "</div>",
+            band_table(connection, "fill"),
         ),
         section(
             "Spend by day",

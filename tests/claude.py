@@ -26,6 +26,11 @@ DEFAULTS = {
 }
 
 
+def instant(at: str) -> str:
+    """Return the timestamp of a time, `HH:MM` on 2026-11-25 or `YYYY-MM-DDTHH:MM`, in UTC."""
+    return f"{at if 'T' in at else '2026-11-25T' + at}:00Z"
+
+
 def assistant(message_id: str, *content: dict, **given: object) -> dict:
     """Return a record of the response `message_id`, its usage and attributes from `given`."""
     known = DEFAULTS | given
@@ -44,13 +49,18 @@ def assistant(message_id: str, *content: dict, **given: object) -> dict:
     return {
         "type": "assistant",
         "sessionId": known["session"],
-        "timestamp": f"2026-11-25T{known['at']}:00Z",
+        "timestamp": instant(str(known["at"])),
         "cwd": "/r/app",
         "version": "2.1.330",
         "entrypoint": "cli",
         "gitBranch": "main",
         "message": message | {"usage": usage, "content": list(content) or [{"type": "text"}]},
     } | {key: value for key, value in given.items() if key not in DEFAULTS | {"thinking": 0}}
+
+
+def spending(message_id: str, dollars: float, at: str, **given: object) -> dict:
+    """Return a response on claude-opus-5-5 whose output alone spends `dollars`, $20 a million."""
+    return assistant(message_id, input=0, output=round(dollars * 1e6 / 20), at=at, **given)
 
 
 def use(tool: str, tool_id: str, **tool_input: object) -> dict:
@@ -67,6 +77,33 @@ def result(tool_id: str, *, at: str = "10:00", error: bool = False, **top: objec
         "timestamp": f"2026-11-25T{at}:00Z",
         "message": {"role": "user", "content": [block]},
     } | top
+
+
+def refusal(uuid: str, kind: str, at: str, reset: str | int, session: str = "s") -> dict:
+    """Return an API error's record of a refusal by the limit `kind`, extra usage off.
+
+    The reset is a time as `at` is, or the integer that the record gives.
+    """
+    resets = reset if isinstance(reset, int) else datetime.fromisoformat(instant(reset)).timestamp()
+    return {
+        "type": "assistant",
+        "uuid": uuid,
+        "sessionId": session,
+        "timestamp": instant(at),
+        "isApiErrorMessage": True,
+        "error": "rate_limit",
+        "apiErrorStatus": 429,
+        "apiError": "You have reached your limit.",
+        "message": {"id": uuid, "model": "<synthetic>", "content": [{"type": "text"}]},
+        "quotaLimits": {
+            "status": "rejected",
+            "rateLimitType": kind,
+            "resetsAt": int(resets),
+            "isUsingOverage": False,
+            "overageStatus": "rejected",
+            "overageDisabledReason": "org_level_disabled",
+        },
+    }
 
 
 def lines(*records: dict) -> str:
@@ -93,4 +130,4 @@ def stored(tmp_path: Path, *transcripts: tuple[str, list[dict]]) -> duckdb.DuckD
     for relative, records in transcripts:
         write(tmp_path / "claude", relative, *records)
     collect(tmp_path / "claude", tmp_path / "data")
-    return store.connect(tmp_path / "data", zone="UTC")
+    return store.connect(tmp_path / "data", periods=store.Periods("UTC"))

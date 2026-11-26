@@ -1,0 +1,57 @@
+# Context windows in tokens: the most that one request may hold on a model, its input and its
+# response together. A model missing here has an unknown fill.
+
+[claude-opus-5-5]
+tokens = 1_000_000
+source = "the model table of the claude-api skill of Claude Code 2.1.330, cached on 2026-11-03"
+read_on = 2026-11-26
+
+[claude-sonnet-5-5]
+tokens = 1_000_000
+source = "the model table of the claude-api skill of Claude Code 2.1.330, cached on 2026-11-03"
+read_on = 2026-11-26
+
+[claude-haiku-5-5]
+tokens = 1_000_000
+source = "the model table of the claude-api skill of Claude Code 2.1.330, cached on 2026-11-03"
+read_on = 2026-11-26
+
+[claude-fable-5-2]
+tokens = 1_000_000
+source = "the model table of the claude-api skill of Claude Code 2.1.330, cached on 2026-11-03"
+read_on = 2026-11-26
+
+[claude-fable-5-1]
+tokens = 1_000_000
+source = "the model table of the claude-api skill of Claude Code 2.1.330, cached on 2026-11-03"
+read_on = 2026-11-26
+
+[claude-fable-5]
+tokens = 1_000_000
+source = "the model table of the claude-api skill of Claude Code 2.1.330, cached on 2026-11-03"
+read_on = 2026-11-26
+
+[claude-opus-5]
+tokens = 1_000_000
+source = "the model table of the claude-api skill of Claude Code 2.1.330, cached on 2026-11-03"
+read_on = 2026-11-26
+
+[claude-opus-4-8]
+tokens = 1_000_000
+source = "the model table of the claude-api skill of Claude Code 2.1.330, cached on 2026-11-03"
+read_on = 2026-11-26
+
+[claude-sonnet-5]
+tokens = 1_000_000
+source = "the model table of the claude-api skill of Claude Code 2.1.330, cached on 2026-11-03"
+read_on = 2026-11-26
+
+[claude-haiku-4-5]
+tokens = 200_000
+source = "the model table of the claude-api skill of Claude Code 2.1.330, cached on 2026-11-03"
+read_on = 2026-11-26
+
+[claude-haiku-4-5-20251001]
+tokens = 200_000
+source = "the model table of the claude-api skill of Claude Code 2.1.330, cached on 2026-11-03"
+read_on = 2026-11-26
