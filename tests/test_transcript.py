@@ -185,6 +185,19 @@ def test_spaced_json(tmp_path: Path) -> None:
     assert [row["message_id"] for row in read(path)["responses"]] == ["msg_1"]
 
 
+def test_space_before_colon(tmp_path: Path) -> None:
+    """Records written with a space before their colons are read: a response and a refusal."""
+    path = tmp_path / "s.jsonl"
+    spaced = (json.dumps(record, separators=(",", " : ")) for record in (assistant("m1"), REFUSAL))
+    path.write_text("\n".join(spaced) + "\n", encoding="utf-8")
+    rows = read(path)
+    found = (
+        [row["message_id"] for row in rows["responses"]],
+        [row["uuid"] for row in rows["refusals"]],
+    )
+    assert found == (["m1"], ["u1"])
+
+
 def test_malformed_url(tmp_path: Path) -> None:
     """A fetch of a malformed address names nothing, and the rest of its transcript is read."""
     row = call(tmp_path, use("WebFetch", "t1", url="http://[x", prompt="p"), result("t1"))
