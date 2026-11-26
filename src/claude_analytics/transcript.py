@@ -22,7 +22,7 @@ PATTERNS = (
     "projects/*/*/subagents/workflows/*/agent-*.jsonl",
 )
 API_REQUEST = b'{"type":"api-request",'
-RECORD = re.compile(rb'"type":"(?:assistant|user|custom-title)"')
+RECORD = re.compile(rb'"type"\s*:\s*"(?:assistant|user|custom-title)"')
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 FILE_KEYS = ("file_path", "notebook_path", "filePath")
 TEXT, COUNT, TIME = pa.string(), pa.int64(), pa.timestamp("ms", tz="UTC")
@@ -280,9 +280,12 @@ def facts(path: Path, chunk: bytes, offset: int) -> dict[str, list[dict]]:
         start, position = position, position + len(line)
         record = mapping(json.loads(line)) if RECORD.search(line) else {}
         session, title = text(record.get("sessionId")) or own, text(record.get("customTitle"))
+        # An API error's record, and any response that Claude Code writes itself, is no request.
+        synthetic = mapping(record.get("message")).get("model") == "<synthetic>"
+        synthetic |= record.get("isApiErrorMessage") is True
         if record.get("type") == "custom-title" and title and session == own and not agent:
             rows["titles"].append({"session": own, "title": title, "byte_offset": start})
-        elif record.get("type") == "assistant" and record.get("isApiErrorMessage") is not True:
+        elif record.get("type") == "assistant" and not synthetic:
             attributed.setdefault(session, text(record.get("attributionAgent")))
             rows["call_uses"] += respond(record, (session, agent), responses)
         elif record.get("type") == "user":

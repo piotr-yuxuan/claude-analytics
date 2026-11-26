@@ -52,9 +52,10 @@ def test_request_output_placeholder(tmp_path: Path) -> None:
 
 
 def test_request_api_error(tmp_path: Path) -> None:
-    """A record of model `<synthetic>` that `isApiErrorMessage` marks: no request."""
+    """A record of model `<synthetic>` that `isApiErrorMessage` marks, or not: no request."""
     error = assistant("e1", model="<synthetic>", isApiErrorMessage=True, input=0, output=0)
-    assert outputs(tmp_path, error, assistant("msg_1")) == [("msg_1", 10)]
+    unmarked = assistant("e2", model="<synthetic>", stop="stop_sequence", input=0, output=0)
+    assert outputs(tmp_path, error, unmarked, assistant("msg_1")) == [("msg_1", 10)]
 
 
 PARTS = ("session", "agent", "kind", "agent_type", "description", "spawning_call", "workflow")
