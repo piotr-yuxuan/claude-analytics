@@ -15,7 +15,7 @@ from claude_analytics.price import price_list
 from claude_analytics.transcript import SCHEMAS
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping
 
 MANIFEST, PARTIAL = "manifest.json", ".partial"
 DIMENSIONS = (
@@ -76,13 +76,13 @@ def breakdown(
     dimension: str,
     *,
     grain: str | None = None,
-    where: Mapping[str, object] | None = None,
+    where: Mapping[str, Collection[object]] | None = None,
     ranges: Mapping[str, tuple[object, object]] | None = None,
 ) -> duckdb.DuckDBPyRelation:
     """Sum requests, tokens and spend by a dimension, and by day or week when a grain is given.
 
-    `where` keeps the requests that have the values it gives, `ranges` those whose day, or whose
-    session's measure, is within its bounds, inclusive; a bound of None is open.
+    `where` keeps the requests that have one of the values it gives, `ranges` those whose day, or
+    whose session's measure, is within its bounds, inclusive; a bound of None is open.
     """
     where, ranges = dict(where or {}), dict(ranges or {})
     known = {dimension, *where} <= set(DIMENSIONS) and set(ranges) <= {*MEASURES, "day"}
@@ -91,7 +91,9 @@ def breakdown(
         raise ValueError(message)
     kept = {"requests": connection.view("requests"), "sessions": connection.view("sessions")}
     column, constant = duckdb.ColumnExpression, duckdb.ConstantExpression
-    conditions = [("requests", column(name) == constant(value)) for name, value in where.items()]
+    conditions = [
+        ("requests", column(name).isin(*map(constant, values))) for name, values in where.items()
+    ]
     for name, (low, high) in ranges.items():
         table = "requests" if name == "day" else "sessions"
         conditions += [(table, column(name) >= constant(low))] if low is not None else []
