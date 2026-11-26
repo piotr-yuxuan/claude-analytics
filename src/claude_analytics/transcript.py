@@ -3,6 +3,7 @@
 Records are untrusted: every field is checked for its type, and a missing one gives nothing.
 """
 
+import contextlib
 import json
 import re
 import shlex
@@ -138,124 +139,111 @@ def thread(path: Path) -> dict[str, object]:
     }
 
 
-def program(command: str) -> str | None:
-    """Name a command's first program, past assignments and `cd <dir> &&` or `;`."""
-    words = shlex.shlex(command, posix=True, punctuation_chars=True)
-    try:
-        for word in words:
-            if word == "cd":
-                next(words, None)
-            elif not ASSIGNMENT.match(word) and word.strip("();&|"):
-                return word.rsplit("/", 1)[-1] or None
-    except ValueError:
-        return None
-    return None
-
-
 def target(tool_input: object) -> dict[str, object]:
-    """Find what a call names: a path, a command's program, a host, a skill or an agent type."""
+    """Find what a call names: a path, a command's first program, a host, a skill or an agent type.
+
+    A command's first program comes past leading `NAME=value` assignments and `cd <dir> &&` or
+    `;`, without its directory; an unclosed quote or a malformed address names nothing.
+    """
     given = mapping(tool_input)
     path = next(filter(None, (text(given.get(key)) for key in FILE_KEYS)), None)
     if path:
         return {"target": path, "names_file": True}
-    if command := text(given.get("command")):
-        return {"target": program(command), "names_file": False}
-    if url := text(given.get("url")):
-        return {"target": urlsplit(url).hostname, "names_file": False}
+    command, url = text(given.get("command")), text(given.get("url"))
     named = text(given.get("skill")) or text(given.get("subagent_type"))
-    return {"target": named, "names_file": False}
+    with contextlib.suppress(ValueError):
+        words = shlex.shlex(command or "", posix=True, punctuation_chars=True)
+        for word in words:
+            if word == "cd":
+                next(words, None)
+            elif not ASSIGNMENT.match(word) and word.strip("();&|"):
+                return {"target": word.rsplit("/", 1)[-1] or None, "names_file": False}
+        named = urlsplit(url).hostname if url else named
+    return {"target": None if command else named, "names_file": False}
 
 
-def respond(record: dict, thread: tuple[str, str], responses: dict[str, dict]) -> list[dict]:
-    """Fold an assistant record into its response's row, and give the calls that it holds.
+def respond(record: dict, session: str, agent: str) -> tuple[dict, dict, list[dict]]:
+    """Read an assistant record: its response's row, its output, and its calls.
 
-    A response's first record gives its time, input usage and attributes; its last record that
-    gives a stop reason, its output. The thread is the record's (session, agent id).
+    The row is as the response's first record gives it; the output, empty without a stop reason,
+    stands for the response's if this record is the last to give one. A tool's server is
+    `mcp:<server>` for an MCP server's, `lsp` for the LSP tool, to which the store adds the
+    language of the file that the call names, else `builtin`.
     """
     message = mapping(record.get("message"))
     usage, message_id = mapping(message.get("usage")), text(message.get("id"))
     writes, time = mapping(usage.get("cache_creation")), moment(record.get("timestamp"))
-    if message_id and message_id not in responses:
-        responses[message_id] = {
-            "message_id": message_id,
-            "session": thread[0],
-            "agent": thread[1],
-            "time": time,
-            "model": text(message.get("model")),
-            "speed": text(usage.get("speed")) or "standard",
-            "input_tokens": count(usage, "input_tokens"),
-            "cache_write_5m": count(writes, "ephemeral_5m_input_tokens")
-            if writes
-            else count(usage, "cache_creation_input_tokens"),
-            "cache_write_1h": count(writes, "ephemeral_1h_input_tokens"),
-            "cache_read": count(usage, "cache_read_input_tokens"),
-            "output_tokens": None,
-            "thinking_tokens": None,
-            "stop_reason": None,
-        } | {
-            name: text(record.get(key))
-            for name, key in (
-                ("effort", "effort"),
-                ("skill", "attributionSkill"),
-                ("plugin", "attributionPlugin"),
-                ("cwd", "cwd"),
-                ("git_branch", "gitBranch"),
-                ("version", "version"),
-                ("entrypoint", "entrypoint"),
-            )
-        }
-    if message_id and text(message.get("stop_reason")):
-        thinking = mapping(usage.get("output_tokens_details")).get("thinking_tokens")
-        responses[message_id] |= {
-            "output_tokens": count(usage, "output_tokens"),
-            "thinking_tokens": thinking if isinstance(thinking, int) else None,
-            "stop_reason": message["stop_reason"],
-        }
+    first = {
+        "message_id": message_id,
+        "session": session,
+        "agent": agent,
+        "time": time,
+        "model": text(message.get("model")),
+        "speed": text(usage.get("speed")) or "standard",
+        "input_tokens": count(usage, "input_tokens"),
+        "cache_write_5m": count(writes, "ephemeral_5m_input_tokens")
+        if writes
+        else count(usage, "cache_creation_input_tokens"),
+        "cache_write_1h": count(writes, "ephemeral_1h_input_tokens"),
+        "cache_read": count(usage, "cache_read_input_tokens"),
+        "output_tokens": None,
+        "thinking_tokens": None,
+        "stop_reason": None,
+    } | {
+        name: text(record.get(key))
+        for name, key in (
+            ("effort", "effort"),
+            ("skill", "attributionSkill"),
+            ("plugin", "attributionPlugin"),
+            ("cwd", "cwd"),
+            ("git_branch", "gitBranch"),
+            ("version", "version"),
+            ("entrypoint", "entrypoint"),
+        )
+    }
+    thinking = mapping(usage.get("output_tokens_details")).get("thinking_tokens")
+    output = {
+        "output_tokens": count(usage, "output_tokens"),
+        "thinking_tokens": thinking if isinstance(thinking, int) else None,
+        "stop_reason": text(message.get("stop_reason")),
+    }
     content = message.get("content")
-    return [
+    uses = [
         {
             "tool_use_id": text(use.get("id")),
-            "session": thread[0],
-            "agent": thread[1],
+            "session": session,
+            "agent": agent,
             "message_id": message_id,
             "time": time,
-            "tool": text(use.get("name")),
-            "server": server(text(use.get("name")) or ""),
+            "tool": name,
+            "server": ("mcp:" + name.removeprefix("mcp__").split("__", 1)[0])
+            if name.startswith("mcp__")
+            else ("lsp" if name == "LSP" else "builtin"),
             "input_chars": chars(use.get("input")),
         }
         | target(use.get("input"))
         for use in map(mapping, content if isinstance(content, list) else [])
         if use.get("type") == "tool_use"
+        for name in [text(use.get("name")) or ""]
     ]
-
-
-def server(tool: str) -> str:
-    """Name a tool's server: `mcp:<server>`, `lsp` for the LSP tool, else `builtin`.
-
-    The store adds to `lsp` the language of the file that the call names.
-    """
-    if tool.startswith("mcp__"):
-        return "mcp:" + tool.removeprefix("mcp__").split("__", 1)[0]
-    return "lsp" if tool == "LSP" else "builtin"
-
-
-def status(result: dict, denial: object) -> str:
-    """Give a call's status from its result and the denial kind of its record."""
-    if denial == "interrupted":
-        return "interrupted"
-    if text(denial):
-        return "denied"
-    return "error" if result.get("is_error") is True else "ok"
+    return first, output if output["stop_reason"] else {}, uses
 
 
 def results(record: dict) -> list[dict]:
-    """Read the call results of a user record, with their status and the agent they started."""
+    """Read the call results of a user record, with their status and the agent they started.
+
+    The status is `interrupted` for the denial kind of that name, `denied` for any other, `error`
+    when the result says so, else `ok`.
+    """
     content, outcome = mapping(record.get("message")).get("content"), record.get("toolUseResult")
+    denial = text(record.get("toolDenialKind"))
     return [
         {
             "tool_use_id": text(block.get("tool_use_id")),
             "time": moment(record.get("timestamp")),
-            "status": status(block, record.get("toolDenialKind")),
+            "status": ("interrupted" if denial == "interrupted" else "denied")
+            if denial
+            else ("error" if block.get("is_error") is True else "ok"),
             "result_chars": chars(block.get("content")),
             "spawned_agent": text(mapping(outcome).get("agentId")),
         }
@@ -287,7 +275,10 @@ def facts(path: Path, chunk: bytes, offset: int) -> dict[str, list[dict]]:
             rows["titles"].append({"session": own, "title": title, "byte_offset": start})
         elif record.get("type") == "assistant" and not synthetic:
             attributed.setdefault(session, text(record.get("attributionAgent")))
-            rows["call_uses"] += respond(record, (session, agent), responses)
+            first, output, uses = respond(record, session, agent)
+            if first["message_id"]:
+                responses.setdefault(first["message_id"], first).update(output)
+            rows["call_uses"] += uses
         elif record.get("type") == "user":
             rows["call_results"] += results(record)
     rows["responses"] = list(responses.values())
