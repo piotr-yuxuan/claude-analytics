@@ -6,7 +6,7 @@ select = ["ALL"]
 # Rules that conflict with the formatter, as in the owner's own configuration.
 ignore = ["COM812", "COM819", "D203", "D206", "D213", "D300", "E111", "E114", "E117",
           "Q000", "Q001", "Q002", "Q003", "Q004", "W191",
-          # No licence is chosen yet; revisit copyright notices before publishing.
+          # The EUPL-1.2 is in LICENSE; the files carry no copyright notice.
           "CPY001"]
 
 [lint.mccabe]

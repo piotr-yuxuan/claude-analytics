@@ -68,11 +68,11 @@ In: the transcripts of Claude Code under the Claude directory, main threads, sub
 and workflows' agents; subagents' meta files and workflows' journals; the refusals of
 usage limits that the transcripts record.
 
-Out, until a plan brings them in: what fills the context, which plan 003 brings; the
-desktop app's own session files; Codex and other tools; copies of transcripts; prices
-fetched online; Anthropic's usage and cost reports; hooks' runs as such; API errors other
-than refusals, and retries; agents' cache-state files; which language server answered an
-LSP call, beyond its language.
+Out, until a plan brings them in: what fills the context, which a plan of its own
+brings; the desktop app's own session files; Codex and other tools; copies of
+transcripts; prices fetched online; Anthropic's usage and cost reports; hooks' runs as
+such; API errors other than refusals, and retries; agents' cache-state files; which
+language server answered an LSP call, beyond its language.
 
 ## Open questions
 
