@@ -80,7 +80,7 @@ def collect(
     """
     began = now or datetime.now(UTC)
     with locked(data):
-        for folder in (data / "runs").glob("*"):
+        for folder in (data / "runs").glob("*/"):
             if folder.name.endswith(PARTIAL) or not (folder / MANIFEST).exists():
                 shutil.rmtree(folder)
         folder = data / "runs" / began.strftime("%Y%m%dT%H%M%SZ")
