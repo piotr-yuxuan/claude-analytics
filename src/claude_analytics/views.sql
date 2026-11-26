@@ -67,6 +67,8 @@ select r.*, r.input_tokens + r.cache_write_5m + r.cache_write_1h + r.cache_read 
 from stored_responses as r join session_starts as s using (session)
 qualify row_number() over (
     partition by r.message_id order by s.beginning, s.ending, r.session, r.path) = 1;
+-- Counted once for the connection: the views below read the table, not the window above.
+create temp table counted_responses as from counted_responses;
 
 -- Thread: each thread once, as transcripts that copy one repeat it.
 create view threads as
