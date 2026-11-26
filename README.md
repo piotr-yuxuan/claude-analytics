@@ -1,10 +1,10 @@
 # claude-analytics
 
-Where the tokens and dollars of Claude Code went, by any of sixteen dimensions such as
-project, model, agent type, skill or language; which change would spend fewer; how close
-the account came to its usage limits; and how full each request's context window ran. It
-reads the transcripts that Claude Code keeps on this machine, needs Python 3.14 or later
-and uv, and sends nothing anywhere.
+Where the tokens of Claude Code went and what they cost at list price, by any of sixteen
+dimensions such as project, model, agent type, skill or language; which change would
+spend fewer; how close the account came to its usage limits; and how full each request's
+context window ran. It reads the transcripts that Claude Code keeps on this machine,
+needs Python 3.14 or later and uv, and sends nothing anywhere.
 
 [![Last commit](https://img.shields.io/github/last-commit/piotr-yuxuan/claude-analytics)](https://github.com/piotr-yuxuan/claude-analytics/commits/main)
 [![Issues](https://img.shields.io/github/issues/piotr-yuxuan/claude-analytics)](https://github.com/piotr-yuxuan/claude-analytics/issues)
@@ -22,9 +22,10 @@ cd claude-analytics
 uv run claude-analytics collect
 ```
 
-reads Claude Code's directory into a new run folder, prints the folder, and writes there
-`report.html`, the summary to open in a browser. Run it again at any time: each run reads
-only what the runs before it had not.
+reads the transcripts under Claude Code's directory, `~/.claude` unless an option says
+otherwise, into a new run folder, prints the folder, and writes there `report.html`, the
+summary to open in a browser. Run it again at any time: each run reads only what the runs
+before it had not.
 
 ```bash
 uv run --group notebook marimo edit notebooks/explore.py
