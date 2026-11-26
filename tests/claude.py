@@ -58,6 +58,11 @@ def assistant(message_id: str, *content: dict, **given: object) -> dict:
     } | {key: value for key, value in given.items() if key not in DEFAULTS | {"thinking": 0}}
 
 
+def spending(message_id: str, dollars: float, at: str, **given: object) -> dict:
+    """Return a response on claude-opus-5-5 whose output alone spends `dollars`, $20 a million."""
+    return assistant(message_id, input=0, output=round(dollars * 1e6 / 20), at=at, **given)
+
+
 def use(tool: str, tool_id: str, **tool_input: object) -> dict:
     """Return a tool use, the content of an assistant record."""
     return {"type": "tool_use", "id": tool_id, "name": tool, "input": tool_input}

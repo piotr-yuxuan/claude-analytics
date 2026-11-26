@@ -7,7 +7,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from claude_analytics import store
-from tests.claude import assistant, collect, refusal, result, stored, use, write
+from tests.claude import assistant, collect, refusal, result, spending, stored, use, write
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -237,6 +237,41 @@ def test_blocked_billing_period(tmp_path: Path) -> None:
     with_day = store.connect(tmp_path / "data", zone="UTC", billing_day=31).sql(sql).fetchall()
     without = store.connect(tmp_path / "data", zone="UTC").sql(sql).fetchall()
     assert (with_day, without) == ([("10-31", "11-30", 4), ("11-30", "12-31", 8)], [])
+
+
+def test_allowance_median(tmp_path: Path) -> None:
+    """Weekly hits after $2,400, $2,700 and $2,800: $2,700, on three hits, 89% to 104% of it."""
+    records = []
+    for i, (amount, day) in enumerate(((2_400, "07"), (2_700, "14"), (2_800, "21"))):
+        reset = f"2026-11-{int(day) + 1:02d}T08:00"
+        records += [
+            spending(f"m{i}", amount, f"2026-11-{day}T10:00"),
+            refusal(f"u{i}", "seven_day", f"2026-11-{day}T20:00", reset),
+        ]
+    rows = query(tmp_path, "select allowance, hits, lowest, highest from allowances", *records)
+    expected = (2_700, 3, pytest.approx(2_400 / 2_700), pytest.approx(2_800 / 2_700))
+    assert rows == [expected]
+
+
+# An allowance of `seven_day` of $100, then a cycle whose requests spend $30, $50 and $15.
+SHARES = [
+    spending("a", 100, "2026-11-21T10:00"),
+    refusal("u1", "seven_day", "2026-11-21T20:00", "2026-11-22T08:00"),
+    *(spending(f"m{i}", amount, f"2026-11-23T1{i}:00") for i, amount in enumerate((30, 50, 15))),
+]
+SHARED = "select seven_day_share from estimated_shares where message_id like 'm%' order by 1"
+
+
+def test_estimated_share_before(tmp_path: Path) -> None:
+    """An allowance of $100, then requests of $30, $50 and $15: shares of 0%, 30% and 80%."""
+    rows = query(tmp_path, SHARED, *SHARES)
+    assert rows == [(0,), (pytest.approx(0.3),), (pytest.approx(0.8),)]
+
+
+def test_estimated_share_after(tmp_path: Path) -> None:
+    """Rejected: shares of 30%, 80% and 95%."""
+    rows = query(tmp_path, SHARED, *SHARES)
+    assert rows != [(pytest.approx(0.3),), (pytest.approx(0.8),), (pytest.approx(0.95),)]
 
 
 def languages(tmp_path: Path, *records: dict) -> list[tuple]:

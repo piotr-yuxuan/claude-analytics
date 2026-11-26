@@ -68,6 +68,47 @@ from stored_responses as r join session_starts as s using (session)
 qualify row_number() over (
     partition by r.message_id order by s.beginning, s.ending, r.session, r.path) = 1;
 
+-- Thread: each thread once, as transcripts that copy one repeat it.
+create view threads as
+select * exclude (run, path) from stored_threads
+qualify row_number() over (partition by session, agent order by path) = 1;
+
+-- Call: each call once, in the session that began first of those whose records hold it, with the
+-- language of the file it names, and its result's status, size and duration: `missing` without.
+create view calls as
+with uses as (
+    select u.* from stored_call_uses as u join session_starts as s using (session)
+    qualify row_number() over (
+        partition by u.tool_use_id order by s.beginning, s.ending, u.session, u.path) = 1
+)
+select u.tool_use_id, u.session, u.agent, u.message_id, u.time, u.tool,
+    if(u.server = 'lsp', 'lsp:' || coalesce(e.language, 'unknown'), u.server) as server,
+    u.target, e.language, u.input_chars, coalesce(r.status, 'missing') as status,
+    r.result_chars, r.spawned_agent, (epoch_ms(r.time) - epoch_ms(u.time)) / 1000 as duration_seconds
+from uses as u
+left join extensions as e
+    on u.names_file and e.extension = lower(regexp_extract(u.target, '\.([^./]+)$', 1))
+left join stored_call_results as r using (path, tool_use_id);
+
+-- spend: each request's, its output counted as 0 while unknown; null without a price.
+create view spend as
+select message_id,
+    spend_of(model, speed, input_tokens, cache_write_5m, cache_write_1h, cache_read,
+             coalesce(output_tokens, 0)) as spend
+from counted_responses;
+
+-- estimated spend: each request's, its output counted while unknown at the mean known output of
+-- its model, else as none; null without a price.
+create view estimated_spends as
+with typical as (
+    select model, avg(output_tokens) as output from counted_responses where output_known
+    group by model
+)
+select r.message_id, r.time,
+    spend_of(r.model, r.speed, r.input_tokens, r.cache_write_5m, r.cache_write_1h, r.cache_read,
+             coalesce(r.output_tokens, t.output, 0)) as estimated_spend
+from counted_responses as r left join typical as t using (model);
+
 -- Limit: each refusal once, in the session that began first of those whose records hold it, a
 -- session without a request beginning at its first refusal.
 create view refusals as
@@ -141,6 +182,37 @@ select s.*, exists (
 ) as hit
 from spans as s;
 
+-- allowance: of each limit, the median of its hits' amounts, each the estimated spend of the
+-- requests of the cycle that holds the hit's first refusal, before it; with the hits it rests on,
+-- and the lowest and highest amounts over it.
+create view allowances as
+with amounts as (
+    select h.kind, sum(e.estimated_spend) as amount
+    from hits as h
+    join cycles as c
+        on c.kind = h.kind and h.first_refusal >= c.start and h.first_refusal < c.finish
+    join estimated_spends as e on e.time >= c.start and e.time < h.first_refusal
+    group by h.kind, h.reset
+)
+select kind, median(amount) as allowance, count(*) as hits,
+    min(amount) / median(amount) as lowest, max(amount) / median(amount) as highest
+from amounts group by kind;
+
+-- estimated share: of each request, for each limit with an allowance, the estimated spend of the
+-- requests of its cycle before it, over the allowance.
+create view estimated_shares as
+with shares as (
+    select e.message_id, c.kind, coalesce(sum(e.estimated_spend) over (
+            partition by c.kind, c.start order by e.time, e.message_id
+            rows between unbounded preceding and 1 preceding), 0) / a.allowance as share
+    from estimated_spends as e
+    join cycles as c on e.time >= c.start and e.time < c.finish
+    join allowances as a using (kind)
+)
+select message_id, max(share) filter (kind = 'five_hour') as five_hour_share,
+    max(share) filter (kind = 'seven_day') as seven_day_share
+from shares group by message_id;
+
 -- time blocked: the spans from hits' first refusals to their resets, overlaps merged, of all hits,
 -- of each limit's, and of each session's from its first refusal in each hit that refused it.
 create view blocked_spans as
@@ -201,47 +273,6 @@ select session, count(distinct (kind, resets_at)) as hits, count(*) as refusals,
     (select sum(epoch(b.finish - b.start)) / 3600 from blocked_spans as b
      where b.session = r.session) as hours
 from refusals as r where resets_at is not null group by session;
-
--- Thread: each thread once, as transcripts that copy one repeat it.
-create view threads as
-select * exclude (run, path) from stored_threads
-qualify row_number() over (partition by session, agent order by path) = 1;
-
--- Call: each call once, in the session that began first of those whose records hold it, with the
--- language of the file it names, and its result's status, size and duration: `missing` without.
-create view calls as
-with uses as (
-    select u.* from stored_call_uses as u join session_starts as s using (session)
-    qualify row_number() over (
-        partition by u.tool_use_id order by s.beginning, s.ending, u.session, u.path) = 1
-)
-select u.tool_use_id, u.session, u.agent, u.message_id, u.time, u.tool,
-    if(u.server = 'lsp', 'lsp:' || coalesce(e.language, 'unknown'), u.server) as server,
-    u.target, e.language, u.input_chars, coalesce(r.status, 'missing') as status,
-    r.result_chars, r.spawned_agent, (epoch_ms(r.time) - epoch_ms(u.time)) / 1000 as duration_seconds
-from uses as u
-left join extensions as e
-    on u.names_file and e.extension = lower(regexp_extract(u.target, '\.([^./]+)$', 1))
-left join stored_call_results as r using (path, tool_use_id);
-
--- spend: each request's, its output counted as 0 while unknown; null without a price.
-create view spend as
-select message_id,
-    spend_of(model, speed, input_tokens, cache_write_5m, cache_write_1h, cache_read,
-             coalesce(output_tokens, 0)) as spend
-from counted_responses;
-
--- estimated spend: each request's, its output counted while unknown at the mean known output of
--- its model, else as none; null without a price.
-create view estimated_spends as
-with typical as (
-    select model, avg(output_tokens) as output from counted_responses where output_known
-    group by model
-)
-select r.message_id, r.time,
-    spend_of(r.model, r.speed, r.input_tokens, r.cache_write_5m, r.cache_write_1h, r.cache_read,
-             coalesce(r.output_tokens, t.output, 0)) as estimated_spend
-from counted_responses as r left join typical as t using (model);
 
 -- language: of the last file with a listed extension that a call of its thread named before it.
 create view languages as
