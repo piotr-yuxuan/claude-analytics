@@ -9,3 +9,6 @@
 __pycache__/
 .pytest_cache/
 .ruff_cache/
+
+# marimo's session caches, which hold the figures that a notebook showed.
+__marimo__/

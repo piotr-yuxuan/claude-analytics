@@ -77,10 +77,12 @@ window, for a cycle.
 README.md            what the tool does, how to run it, and how to open the notebook
 docs/decisions.md    what the tool is for: reader, rulings, promises, scope, questions
 docs/concepts.md     the kernel, its derived terms, and scenarios with their verdicts
+docs/screenshots/    the README's images, which `make screenshots` makes again
 docs/work/           plans, their checks and notes, and the roadmap; not tracked
 src/claude_analytics/
                      the package; prices.toml, the list prices with their source, and
                      context_windows.toml, the context windows with theirs
 notebooks/explore.py the marimo notebook
 tests/               the tests, each building its own synthetic Claude directory
+tests/demo.py        the synthetic Claude directory that the README's images show
 ```
