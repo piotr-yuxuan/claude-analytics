@@ -100,10 +100,8 @@ from counted_responses;
 -- estimated spend: each request's, its output counted while unknown at the mean known output of
 -- its model, else as none; null without a price.
 create view estimated_spends as
-with typical as (
-    select model, avg(output_tokens) as output from counted_responses where output_known
-    group by model
-)
+with typical as (select model, avg(output_tokens) as output from counted_responses
+    where output_known group by model)
 select r.message_id, r.time,
     spend_of(r.model, r.speed, r.input_tokens, r.cache_write_5m, r.cache_write_1h, r.cache_read,
              coalesce(r.output_tokens, t.output, 0)) as estimated_spend
@@ -112,17 +110,12 @@ from counted_responses as r left join typical as t using (model);
 -- Limit: each refusal once, in the session that began first of those whose records hold it, a
 -- session without a request beginning at its first refusal.
 create view refusals as
-with own as (
-    select session, min(time) as beginning, max(time) as ending from stored_refusals
-    group by session
-)
-select r.* from stored_refusals as r
-join own as o using (session)
-left join session_starts as s using (session)
-qualify row_number() over (
-    partition by r.uuid
-    order by coalesce(s.beginning, o.beginning), coalesce(s.ending, o.ending), r.session, r.path
-) = 1;
+select * exclude (beginning, ending) from (
+    select r.*, coalesce(s.beginning, min(r.time) over own) as beginning,
+        coalesce(s.ending, max(r.time) over own) as ending
+    from stored_refusals as r left join session_starts as s using (session)
+    window own as (partition by r.session))
+qualify row_number() over (partition by uuid order by beginning, ending, session, path) = 1;
 
 -- hit: the refusals of one limit that name one reset, the hours from the first to the reset, and
 -- the states of extra usage they state.
@@ -145,81 +138,66 @@ create view cycles as
 with recursive times as materialized (
     select distinct time from counted_responses
 ), named as (
-    select distinct kind, resets_at as reset from refusals
-    where resets_at is not null and kind in ('five_hour', 'seven_day')
+    select distinct kind, resets_at as reset from refusals where resets_at is not null
 ), weekly as (
     select reset, lag(reset) over (order by reset) as previous from named where kind = 'seven_day'
 ), weeks as (
-    select if(w.reset is null,
-              l.latest + to_hours(168 * (floor(epoch(t.time - l.latest) / 604800) + 1)::bigint),
-              w.reset - to_hours(168 * (ceil(epoch(w.reset - t.time) / 604800) - 1)::bigint))
-           as finish, w.previous
-    from times as t
-    asof left join weekly as w on t.time < w.reset
-    cross join (select max(reset) as latest from weekly) as l
+    select coalesce(w.reset, l.latest) as anchor, w.previous,
+        anchor + to_hours(168 * (floor(epoch(t.time - anchor) / 604800) + 1)::bigint) as finish
+    from times as t asof left join weekly as w on t.time < w.reset,
+        (select max(reset) as latest from weekly) as l
     where l.latest is not null
 ), chain(start, finish) as (
     select null::timestamptz, '-infinity'::timestamptz
     where exists (from named where kind = 'five_hour')
     union all
-    select if(n.reset - interval 5 hour <= t.time, n.reset - interval 5 hour, t.time),
-        if(n.reset - interval 5 hour <= t.time, n.reset,
-           least(t.time + interval 5 hour, n.reset - interval 5 hour))
+    select least(t.time, n.reset - interval 5 hour), if(n.reset - interval 5 hour <= t.time,
+        n.reset, least(t.time + interval 5 hour, n.reset - interval 5 hour))
     from chain,
     lateral (select min(time) as time from times where time >= chain.finish) as t,
     lateral (select min(reset) as reset from named where kind = 'five_hour' and reset > t.time) as n
     where t.time is not null
 ), spans as (
     select distinct 'seven_day' as kind, greatest(finish - interval 168 hour, previous) as start,
-        finish
-    from weeks
+        finish from weeks
     union all
     select 'five_hour', start, finish from chain where start is not null
 )
-select s.*, exists (
-    from hits as h
-    where h.kind = s.kind and h.first_refusal >= s.start and h.first_refusal < s.finish
-) as hit
+select s.*, exists (from hits as h where h.kind = s.kind and h.first_refusal >= s.start
+    and h.first_refusal < s.finish) as hit
 from spans as s;
 
 -- allowance: of each limit, the median of its hits' amounts, each the estimated spend of the
 -- requests of the cycle that holds the hit's first refusal, before it; with the hits it rests on,
 -- and the lowest and highest amounts over it.
 create view allowances as
-with amounts as (
-    select h.kind, sum(e.estimated_spend) as amount
-    from hits as h
+select kind, median(amount) as allowance, count(*) as hits,
+    min(amount) / median(amount) as lowest, max(amount) / median(amount) as highest
+from (select h.kind, sum(e.estimated_spend) as amount from hits as h
     join cycles as c
         on c.kind = h.kind and h.first_refusal >= c.start and h.first_refusal < c.finish
     join estimated_spends as e on e.time >= c.start and e.time < h.first_refusal
-    group by h.kind, h.reset
-)
-select kind, median(amount) as allowance, count(*) as hits,
-    min(amount) / median(amount) as lowest, max(amount) / median(amount) as highest
-from amounts group by kind;
+    group by h.kind, h.reset)
+group by kind;
 
 -- estimated share: of each request, for each limit with an allowance, the estimated spend of the
 -- requests of its cycle before it, over the allowance.
 create view estimated_shares as
-with shares as (
-    select e.message_id, c.kind, coalesce(sum(e.estimated_spend) over (
-            partition by c.kind, c.start order by e.time, e.message_id
-            rows between unbounded preceding and 1 preceding), 0) / a.allowance as share
-    from estimated_spends as e
-    join cycles as c on e.time >= c.start and e.time < c.finish
-    join allowances as a using (kind)
-)
 select message_id, max(share) filter (kind = 'five_hour') as five_hour_share,
     max(share) filter (kind = 'seven_day') as seven_day_share
-from shares group by message_id;
+from (select e.message_id, c.kind, coalesce(sum(e.estimated_spend) over (
+        partition by c.kind, c.start order by e.time, e.message_id
+        rows between unbounded preceding and 1 preceding), 0) / a.allowance as share
+    from estimated_spends as e join cycles as c on e.time >= c.start and e.time < c.finish
+    join allowances as a using (kind))
+group by message_id;
 
 -- time blocked: the spans from hits' first refusals to their resets, overlaps merged, of all hits,
 -- of each limit's, and of each session's from its first refusal in each hit that refused it.
 create view blocked_spans as
 with spans as (
-    select null as kind, null as session, first_refusal as start, reset as finish from hits
-    union all
-    select kind, null, first_refusal, reset from hits
+    select unnest([kind, null]) as kind, null as session, first_refusal as start,
+        reset as finish from hits
     union all
     select null, session, min(time), resets_at from refusals where resets_at is not null
     group by session, kind, resets_at
@@ -247,10 +225,10 @@ with blocked as (
     from blocked,
         (values ('day', interval 1 day), ('week', interval 7 day), ('month', interval 1 month))
         as g(grain, step)
-    where blocked.kind is null
     group by grain, step
 ), periods as (
-    select null as kind, grain, start, lead(start) over (partition by grain order by start) as finish
+    select null as kind, grain, start,
+        lead(start) over (partition by grain order by start) as finish
     from calendar
     union all
     select null, 'billing period', start, lead(start) over (order by start)
@@ -303,9 +281,8 @@ from counted_responses as r left join context_windows as w using (model);
 -- at most five minutes, else none.
 create view active_times as
 select message_id, if(gap <= 300, gap, 0) as active_seconds
-from (select message_id,
-          (epoch_ms(time) - epoch_ms(lag(time) over (order by time, message_id))) / 1000 as gap
-      from counted_responses);
+from (select message_id, (epoch_ms(time) - epoch_ms(lag(time) over (order by time, message_id)))
+          / 1000 as gap from counted_responses);
 
 -- Request: each request with its spend, pause, thread, project, language, time parts, fill,
 -- estimated shares and active time.
@@ -334,9 +311,7 @@ create temp table requests as from requests;
 -- is at or above it: their count, their spend and how many lack a price or an output, their
 -- active hours and sessions; a floor that no request reaches holds none.
 create view bands as
-with scales(scale) as (
-    values ('five_hour'), ('seven_day'), ('fill')
-), levels as (
+with scales(scale) as (values ('five_hour'), ('seven_day'), ('fill')), levels as (
     select r.*, s.scale, case s.scale when 'fill' then r.fill
         when 'five_hour' then r.five_hour_share else r.seven_day_share end as level
     from requests as r, scales as s
@@ -344,8 +319,7 @@ with scales(scale) as (
 select s.scale, f.floor, count(l.message_id) as requests,
     if(count(l.message_id) = 0, 0, sum(l.spend)) as spend,
     count(*) filter (not l.priced or not l.output_known) as lacking,
-    coalesce(sum(l.active_seconds), 0) / 3600 as active_hours,
-    count(distinct l.session) as sessions
+    coalesce(sum(l.active_seconds), 0) / 3600 as active_hours, count(distinct l.session) as sessions
 from scales as s
 cross join (values (50), (70), (80), (90), (95), (97), (98), (99)) as f(floor)
 left join levels as l on l.scale = s.scale and l.level >= f.floor / 100

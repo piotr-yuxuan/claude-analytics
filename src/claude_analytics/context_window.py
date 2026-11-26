@@ -1,9 +1,11 @@
 """Context windows: the most tokens a request may hold on a model, from context_windows.toml."""
 
 import tomllib
-from datetime import date
 from importlib import resources
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
+
+if TYPE_CHECKING:
+    from datetime import date
 
 
 class ContextWindow(NamedTuple):
@@ -18,12 +20,4 @@ class ContextWindow(NamedTuple):
 def context_windows() -> list[ContextWindow]:
     """Read the context windows of context_windows.toml, a table per model with source and date."""
     text = resources.files(__package__).joinpath("context_windows.toml").read_text("utf-8")
-    return [
-        ContextWindow(
-            model,
-            int(table["tokens"]),
-            str(table["source"]),
-            date.fromisoformat(str(table["read_on"])),
-        )
-        for model, table in tomllib.loads(text).items()
-    ]
+    return [ContextWindow(model, **table) for model, table in tomllib.loads(text).items()]

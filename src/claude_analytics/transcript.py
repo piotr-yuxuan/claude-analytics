@@ -68,10 +68,8 @@ SCHEMAS = {
     "titles": pa.schema([("session", TEXT), ("title", TEXT), ("byte_offset", COUNT)]),
     "refusals": pa.schema(
         [
-            *[(name, TEXT) for name in ("uuid", "session", "agent")],
-            ("time", TIME),
-            ("kind", TEXT),
-            ("resets_at", TIME),
+            *[(name, TEXT) for name in ("uuid", "session", "agent", "kind")],
+            *[(name, TIME) for name in ("time", "resets_at")],
             ("using_overage", pa.bool_()),
             *[(name, TEXT) for name in ("overage_status", "overage_disabled_reason")],
         ]
@@ -273,11 +271,10 @@ def results(record: dict) -> list[dict]:
 
 
 def refusals(record: dict, session: str, agent: str) -> list[dict]:
-    """Read a record into the refusal of a usage limit, if it is one, by its `uuid`.
+    """Read an API error's record of `rate_limit` whose state names a limit's kind into a refusal.
 
-    It is one when marked as an API error with the error `rate_limit`, and the limit's state, in
-    `quotaLimits` else `apiErrorParams.rate_limit_info`, names a kind. A kind, status or reason is
-    kept only as a label; a reset, as an integer of seconds after the refusal, a week at most.
+    A kind, status or reason is kept only as a label; a reset, as seconds after the refusal, a
+    week at most.
     """
     if record.get("isApiErrorMessage") is not True or record.get("error") != "rate_limit":
         return []
@@ -296,15 +293,10 @@ def refusals(record: dict, session: str, agent: str) -> list[dict]:
     time, reset = moment(record.get("timestamp")), given.get("resetsAt")
     named = isinstance(reset, int) and time is not None and 0 < reset - time.timestamp() <= WEEK
     using, uuid = given.get("isUsingOverage"), text(record.get("uuid"))
-    row = {
-        "uuid": uuid,
-        "session": session,
-        "agent": agent,
-        "time": time,
-        "resets_at": datetime.fromtimestamp(reset, UTC) if named else None,
-        "using_overage": using if isinstance(using, bool) else None,
-    }
-    return [row | labels] if labels["kind"] and uuid else []
+    row = {"uuid": uuid, "session": session, "agent": agent, "time": time} | labels
+    row["resets_at"] = datetime.fromtimestamp(reset, UTC) if named else None
+    row["using_overage"] = using if isinstance(using, bool) else None
+    return [row] if labels["kind"] and uuid else []
 
 
 def facts(path: Path, chunk: bytes, offset: int) -> dict[str, list[dict]]:

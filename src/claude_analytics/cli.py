@@ -13,6 +13,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from claude_analytics import run, store
 
+BILLING_DAY = "the day of the month a billing period begins, else $CLAUDE_ANALYTICS_BILLING_DAY"
+
 
 def main(argv: list[str] | None = None) -> int:
     """Run the command that the arguments name, and return its status."""
@@ -27,12 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     for command in (collect, report):
         command.add_argument("--data-dir", help="where runs go, else $CLAUDE_ANALYTICS_DATA_DIR")
         command.add_argument("--tz", metavar="ZONE", help="the time zone of days and hours")
-        command.add_argument(
-            "--billing-day",
-            type=int,
-            metavar="DAY",
-            help="the day of the month a billing period begins, else $CLAUDE_ANALYTICS_BILLING_DAY",
-        )
+        command.add_argument("--billing-day", type=int, metavar="DAY", help=BILLING_DAY)
     arguments = parser.parse_args(argv)
     try:
         if arguments.tz:

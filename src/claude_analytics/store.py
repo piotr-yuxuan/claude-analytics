@@ -59,15 +59,10 @@ def data_dir(option: str | None = None) -> Path:
 
 
 def billing_day(option: int | None = None) -> int | None:
-    """Choose the billing day: the option, else $CLAUDE_ANALYTICS_BILLING_DAY, else none.
-
-    Raise ValueError for a day that is not a whole number within 1 and 31, 0 included.
-    """
+    """Choose the billing day, 1 to 31: the option, else $CLAUDE_ANALYTICS_BILLING_DAY, if any."""
     chosen = os.environ.get("CLAUDE_ANALYTICS_BILLING_DAY") if option is None else option
-    if chosen is None or chosen == "":
-        return None
-    day = int(chosen)
-    if day not in range(1, 32):
+    day = None if chosen is None or chosen == "" else int(chosen)
+    if day not in {None, *range(1, 32)}:
         message = f"the billing day must be within 1 and 31, not {day}"
         raise ValueError(message)
     return day
@@ -84,10 +79,9 @@ def connect(
 ) -> duckdb.DuckDBPyConnection:
     """Open the store of a data directory, with the folder of a run being made if one is.
 
-    Times are cut into days and hours in the periods' time zone, and billing periods begin on
-    their billing day. A table is read from the folders whose facts version has it, and is
-    empty if none does. The table `transcripts` gives the status of each transcript in the
-    latest run's manifest.
+    Time is cut as the periods say. A table is read from the folders whose facts version has
+    it, and is empty if none does. The table `transcripts` gives the status of each transcript
+    in the latest run's manifest.
     """
     zone, day = periods or Periods()
     folders = [*run_folders(data), *([making] if making else [])]

@@ -82,7 +82,6 @@ def collect(
 
     A transcript is idle once unmodified for `settle` seconds. Raise OSError when the lock is
     held or a folder of the run's id exists; a transcript that cannot be read fails its own row.
-    The report cuts time into the periods given.
     """
     began, (zone, day) = now or datetime.now(UTC), periods or store.Periods()
     with locked(data):
@@ -112,16 +111,17 @@ def collect(
         for table, schema in store.STORED.items():
             rows = pa.Table.from_pylist(tables[table], schema)
             pq.write_table(rows, partial / f"{table}.parquet")
+        options = {
+            "claude_dir": str(claude),
+            "settle_seconds": settle,
+            "tz": zone,
+            "billing_day": day,
+        }
         manifest = {
             "id": folder.name,
             "start": began.isoformat(),
             "end": datetime.now(UTC).isoformat(),
-            "options": {
-                "claude_dir": str(claude),
-                "settle_seconds": settle,
-                "tz": zone,
-                "billing_day": day,
-            },
+            "options": options,
             "facts_version": FACTS_VERSION,
             "transcripts": entries,
             "added": {table: len(rows) for table, rows in tables.items()},
