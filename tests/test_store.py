@@ -1,0 +1,217 @@
+"""The scenarios of docs/concepts.md that the store's views decide, and the store's lack of text."""
+
+from typing import TYPE_CHECKING
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+from claude_analytics import store
+from tests.claude import assistant, collect, result, stored, use, write
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+MAIN = "-r-app/s.jsonl"
+FORK = [
+    (MAIN, [assistant("msg_1", at="10:00")]),
+    ("-r-app/f.jsonl", [assistant("msg_1", session="f"), assistant("m2", session="f", at="11:00")]),
+]
+# Input totals 100,000, 101,000 and 102,000, each written for an hour, 2 then 30 minutes apart.
+THREAD = [
+    assistant("m1", input=0, output=0, write_1h=100_000),
+    assistant("m2", input=0, output=0, write_1h=101_000, at="10:02"),
+    assistant("m3", input=0, output=0, write_1h=102_000, at="10:32"),
+]
+# Under 5 minutes the requests write 100,000, 1,000 and 102,000 and the second reads 100,000; under
+# 1 hour they write 100,000, 1,000 and 1,000, the second and third reading 100,000 and 101,000.
+FIVE = ((100_000 + 1_000 + 102_000) * 5 + 100_000 * 0.20) / 1e6
+HOUR = ((100_000 + 1_000 + 1_000) * 8 + (100_000 + 101_000) * 0.20) / 1e6
+
+
+def query(tmp_path: Path, sql: str, *records: dict) -> list[tuple]:
+    """Ask a store holding one main transcript of the records."""
+    return stored(tmp_path, (MAIN, list(records))).sql(sql).fetchall()
+
+
+def test_request_input_total(tmp_path: Path) -> None:
+    """Usage input 2, cache write 1 hour 16,845, cache read 35,767: input total 52,614."""
+    response = assistant("msg_1", input=2, write_1h=16_845, read=35_767)
+    assert query(tmp_path, "select input_total from requests", response) == [(52_614,)]
+
+
+def test_request_copied(tmp_path: Path) -> None:
+    """`msg_1` in `s`, begun at 10:00, and `f`, forked at 11:00 and naming `f`: a request of `s`."""
+    rows = stored(tmp_path, *FORK).sql("select session from requests where message_id = 'msg_1'")
+    assert rows.fetchall() == [("s",)]
+
+
+def test_request_copied_twice(tmp_path: Path) -> None:
+    """Rejected: `msg_1` counted in `s` and in `f`."""
+    rows = stored(tmp_path, *FORK).sql("select session from requests where message_id = 'msg_1'")
+    assert sorted(rows.fetchall()) != [("f",), ("s",)]
+
+
+def test_request_working_directory(tmp_path: Path) -> None:
+    """Responses naming `/r/app` then `/r/app/docs`: each under its own, both under `/r/app`."""
+    responses = [assistant("m1", cwd="/r/app"), assistant("m2", cwd="/r/app/docs", at="10:05")]
+    rows = query(tmp_path, "select cwd, project from requests order by time", *responses)
+    assert rows == [("/r/app", "/r/app"), ("/r/app/docs", "/r/app")]
+
+
+def project(tmp_path: Path, cwd: str) -> list[tuple]:
+    """Give the project of a session whose first record names the working directory."""
+    return query(tmp_path, "select project from sessions", assistant("m1", cwd=cwd))
+
+
+def test_project_worktree(tmp_path: Path) -> None:
+    """First record's working directory `/r/app/.worktree/001-first`: project `/r/app`."""
+    assert project(tmp_path, "/r/app/.worktree/001-first") == [("/r/app",)]
+
+
+def test_project_worktree_subdirectory(tmp_path: Path) -> None:
+    """`/r/app/.worktree/001-first/src`: project `/r/app`."""
+    assert project(tmp_path, "/r/app/.worktree/001-first/src") == [("/r/app",)]
+
+
+def test_project_subdirectory(tmp_path: Path) -> None:
+    """`/r/app/docs`: project `/r/app/docs`."""
+    assert project(tmp_path, "/r/app/docs") == [("/r/app/docs",)]
+
+
+def test_call_missing(tmp_path: Path) -> None:
+    """A tool use with no result in the store: status `missing`."""
+    response = assistant("m1", use("Read", "t1", file_path="a.py"))
+    assert query(tmp_path, "select status from calls", response) == [("missing",)]
+
+
+def test_call_lsp(tmp_path: Path) -> None:
+    """Tool `LSP` naming `src/main.rs`: server `lsp:Rust`."""
+    response = assistant("m1", use("LSP", "t1", operation="hover", filePath="src/main.rs"))
+    assert query(tmp_path, "select server from calls", response, result("t1")) == [("lsp:Rust",)]
+
+
+def test_spend_read(tmp_path: Path) -> None:
+    """One million cache-read tokens on `claude-opus-5-5` at standard speed: spend $0.20."""
+    response = assistant("m1", input=0, output=0, read=1_000_000)
+    assert query(tmp_path, "select spend from requests", response) == [(pytest.approx(0.20),)]
+
+
+def test_spend_fast(tmp_path: Path) -> None:
+    """The same tokens at fast speed: spend $0.40."""
+    response = assistant("m1", input=0, output=0, read=1_000_000, speed="fast")
+    assert query(tmp_path, "select spend from requests", response) == [(pytest.approx(0.40),)]
+
+
+def test_spend_unknown_as_zero(tmp_path: Path) -> None:
+    """Rejected: a request on a model without a price, its spend counted as $0."""
+    response = assistant("m1", model="claude-unpriced")
+    assert query(tmp_path, "select spend from requests", response) != [(0,)]
+
+
+def test_spend_unknown_in_total(tmp_path: Path) -> None:
+    """A total over a request of $2 and one without a price: at least $2, one request unpriced."""
+    priced = assistant("m1", input=0, output=100_000)
+    responses = [(MAIN, [priced, assistant("m2", model="claude-unpriced", at="10:01")])]
+    total = store.breakdown(stored(tmp_path, *responses), "project")
+    assert total.select("spend, unpriced").fetchall() == [(pytest.approx(2.0), 1)]
+
+
+def languages(tmp_path: Path, *records: dict) -> list[tuple]:
+    """Give the language of each request of a thread, in order."""
+    return query(tmp_path, "select message_id, language from requests order by time", *records)
+
+
+def test_language_last_file(tmp_path: Path) -> None:
+    """A first response reading `src/a.py`, a second running a command: `none`, then `Python`."""
+    read = assistant("m1", use("Read", "t1", file_path="src/a.py"))
+    command = assistant("m2", use("Bash", "t2", command="ls"), at="10:02")
+    rows = languages(tmp_path, read, result("t1", at="10:01"), command, assistant("m3", at="10:03"))
+    assert rows == [("m1", "none"), ("m2", "Python"), ("m3", "Python")]
+
+
+def test_language_unlisted(tmp_path: Path) -> None:
+    """After `src/a.py`, a call names `uv.lock`: the language stays `Python`."""
+    read = assistant("m1", use("Read", "t1", file_path="src/a.py"))
+    lock = assistant("m2", use("Read", "t2", file_path="uv.lock"), at="10:02")
+    assert languages(tmp_path, read, lock, assistant("m3", at="10:04"))[-1] == ("m3", "Python")
+
+
+def test_rewrite_after_pause(tmp_path: Path) -> None:
+    """Input grown by 1,000, 51,000 written for 5 minutes, 6 minutes after the last: 50,000."""
+    first = assistant("m1", input=0, write_5m=100_000)
+    second = assistant("m2", input=0, write_5m=51_000, read=50_000, at="10:06")
+    assert query(tmp_path, "select rewrite from rewrites", first, second) == [(50_000,)]
+
+
+def test_replay_lifetime(tmp_path: Path) -> None:
+    """Totals of 100,000, 101,000 and 102,000 tokens, 2 then 30 minutes apart, replayed."""
+    rows = query(tmp_path, "select replay_5m, replay_1h from replays", *THREAD)
+    assert rows == [(pytest.approx(FIVE), pytest.approx(HOUR))]
+
+
+def test_saving_lifetime(tmp_path: Path) -> None:
+    """The actual cache spend less the cheaper replay, never below zero."""
+    agent = [assistant("a", input=0, read=100_000, agentId="a1")]
+    connection = stored(tmp_path, (MAIN, THREAD), ("-r-app/s/subagents/agent-a1.jsonl", agent))
+    actual, agent_actual = (100_000 + 101_000 + 102_000) * 8 / 1e6, 100_000 * 0.20 / 1e6
+    replays = (FIVE + 100_000 * 5 / 1e6, HOUR + 100_000 * 8 / 1e6)
+    rows = connection.sql("select scope, saving from savings where rule = 'lifetime'").fetchall()
+    assert dict(rows) == {
+        "main": pytest.approx(actual - min(FIVE, HOUR)),
+        "agent": 0,
+        "all": pytest.approx(actual + agent_actual - min(replays)),
+    }
+
+
+def test_session_length_filter(tmp_path: Path) -> None:
+    """Sessions of $1 and $60: the filter "more than $50" keeps the second's requests alone."""
+    small = [assistant("a", session="s1", input=0, output=50_000)]
+    large = [assistant(f"b{i}", session="s2", input=0, output=1_500_000) for i in range(2)]
+    connection = stored(tmp_path, ("-r-app/s1.jsonl", small), ("-r-app/s2.jsonl", large))
+    kept = store.breakdown(connection, "model", ranges={"spend": (50, None)})
+    assert kept.select("model, requests, spend").fetchall() == [
+        ("claude-opus-5-5", 2, pytest.approx(60))
+    ]
+
+
+def test_pause_equal_to_lifetime(tmp_path: Path) -> None:
+    """Two requests 5 minutes apart: no rewrite, and the 5-minute replay reads, as within it.
+
+    docs/concepts.md places a pause shorter or longer than a lifetime; docs/differences.md, one
+    equal to it.
+    """
+    first = assistant("m1", input=0, output=0, write_5m=100_000)
+    second = assistant("m2", input=0, output=0, write_5m=1_000, read=100_000, at="10:05")
+    sql = "select (select count(*) from rewrites), replay_5m from replays"
+    replay = (100_000 * 5 + 1_000 * 5 + 100_000 * 0.20) / 1e6
+    assert query(tmp_path, sql, first, second) == [(0, pytest.approx(replay))]
+
+
+def test_no_text(tmp_path: Path) -> None:
+    """No string column of the tables holds a prompt, file, command, output or model text."""
+    sentinel = "sentinel-7f3a"
+    blocks = [{"type": "thinking", "thinking": sentinel}, {"type": "text", "text": sentinel}]
+    calls = [use("Bash", "t1", command=f"ls {sentinel}"), use("mcp__x__find", "t2", query=sentinel)]
+    outputs = [
+        {"type": "tool_result", "tool_use_id": tool, "content": sentinel} for tool in ("t1", "t2")
+    ]
+    prompt = {"type": "user", "sessionId": "s", "message": {"role": "user", "content": sentinel}}
+    output = {"type": "user", "sessionId": "s", "message": {"content": outputs}}
+    records = [
+        prompt,
+        assistant("m1", *blocks, *calls),
+        output | {"toolUseResult": {"o": sentinel}},
+    ]
+    write(tmp_path / "claude", MAIN, *records)
+    collect(tmp_path / "claude", tmp_path / "data")
+    tables = [pq.read_table(path) for path in (tmp_path / "data").glob("runs/*/*.parquet")]
+    texts = [
+        value
+        for table in tables
+        for column in table.itercolumns()
+        if pa.types.is_string(column.type)
+        for value in column.to_pylist()
+    ]
+    assert "ls" in texts
+    assert [text for text in texts if sentinel in (text or "")] == []

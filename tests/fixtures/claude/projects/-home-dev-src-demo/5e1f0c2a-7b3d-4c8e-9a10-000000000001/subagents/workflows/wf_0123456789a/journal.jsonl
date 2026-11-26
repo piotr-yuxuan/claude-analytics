@@ -1,0 +1,3 @@
+{"type":"launched"}
+{"type":"started","key":"v2:0f1e","agentId":"a1111111111111111","label":"review:bugs","phase":"Review"}
+{"type":"result","key":"v2:0f1e","agentId":"a1111111111111111","result":"No defect found."}

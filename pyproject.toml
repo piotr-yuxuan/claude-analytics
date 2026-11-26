@@ -1,0 +1,31 @@
+[project]
+name = "claude-analytics"
+version = "0.1.0"
+description = "Where Claude Code's tokens went, and what would spend fewer, from its transcripts."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+  "duckdb>=2.0.1,<3",
+  "pyarrow>=26.0.1,<27",
+]
+
+[project.scripts]
+claude-analytics = "claude_analytics.cli:main"
+
+[dependency-groups]
+dev = [
+  "pytest>=9.2,<10",
+  "ruff>=0.17.6,<0.18",
+]
+notebook = [
+  "altair>=6.3,<7",
+  "marimo>=0.26,<0.27",
+  "polars>=2.2,<3",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
