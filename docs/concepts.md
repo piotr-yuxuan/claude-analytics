@@ -59,6 +59,10 @@ names what it must not hold.
 - part, lock: an exclusive lock on the data directory, which a run holds from its start
   to its end. A folder under `runs/` without a manifest belongs to no run: the store
   never reads it, and the next run removes it.
+- part, facts version: the version of the facts that the code writes, an integer that
+  each manifest holds. When the latest run's differs from the code's, a run reads every
+  transcript again from its start; a folder of an older version holds no file of a table
+  that a later version added, and the store reads that table as empty there.
 - not: a copy of the Claude directory. A run keeps names, paths, sizes, counts, times
   and labels; it keeps no text of a prompt, a file, an instruction, a command or an
   output.
@@ -95,6 +99,10 @@ names what it must not hold.
   and writes no folder.
 - accept `run.partial`: a folder under `runs/` without a manifest: the store does not
   read it, and the next run removes it.
+- accept `run.facts-version`: a data directory whose only run wrote facts version 1, its
+  folder holding no file of refusals, over a transcript that holds a request and a
+  refusal: the next run reads the transcript from its start, and the store counts the
+  request once and the refusal once.
 
 ## Session
 
@@ -262,6 +270,69 @@ names what it must not hold.
 - accept `spend.unknown-in-total`: a total over a request of $2 and a request on a
   model without a price: at least $2, with one request unpriced.
 
+## Limit
+
+- tier: kernel
+- means: a usage limit of the account that Claude Code signs in with, which refuses the
+  account's requests once they have used what it allows in one of its cycles, until the
+  cycle ends. Its kind is the name that its refusals give it, `rateLimitType`: Anthropic
+  documents `five_hour` and `seven_day`, and any other kind is kept as given. A
+  transcript records a limit only when it refuses a request.
+- identity: its kind.
+- part, refusal: a request that the limit refused, which Claude Code writes as an API
+  error's record of model `<synthetic>`, with the error `rate_limit` and the limit's state
+  in `quotaLimits`, else in `apiErrorParams.rate_limit_info`, naming its kind: the
+  refusal's time and thread, the reset it names, and the state of extra usage it states,
+  as given (`isUsingOverage`, `overageStatus`, `overageDisabledReason`). It is known by
+  its record's `uuid`; one that several transcripts hold is the refusal of the session
+  that began first, as for a request, a session without a request beginning at its
+  first refusal. A refusal is no request.
+- part, reset: when the limit next allows requests, as a refusal names it in `resetsAt`:
+  an integer of seconds since the epoch, after the refusal and at most seven days after
+  it. A refusal that names no such reset is in no hit.
+- not: an API rate limit of requests or tokens per minute, whose refusals name no kind;
+  the context window, which bounds one request; spend, which compares requests at list
+  price; another API error, such as `server_error`, which is no refusal.
+- avoid: session limit, or session, for the five-hour limit or its cycle, since a session
+  is a conversation; window, or period alone, for a cycle; quota; overage, for extra
+  usage.
+- home: none yet.
+- operations: none yet.
+- accept `limit.refusal`: a record of model `<synthetic>` that `isApiErrorMessage` marks,
+  with the error `rate_limit`, the status 429 and a `quotaLimits` giving `rateLimitType`
+  `seven_day`, `resetsAt` 1795334400, `isUsingOverage` false, `overageStatus` `rejected`
+  and `overageDisabledReason` `org_level_disabled`: one refusal of the limit `seven_day`,
+  its reset 2026-11-22T08:00:00Z, extra usage stated off for `org_level_disabled`; no
+  request.
+- accept `limit.rate-limit-info`: the same record with that state in
+  `apiErrorParams.rate_limit_info` and no `quotaLimits`: the same refusal.
+- reject `limit.other-error`: a refusal from an API error's record with the error
+  `server_error`, or with the error `rate_limit` and no limit's kind.
+- reject `limit.reset-milliseconds`: a refusal at 2026-11-20T10:00Z naming `resetsAt`
+  1795334400000, in milliseconds, in a hit, or blocking any time.
+- accept `limit.refusal-copied`: that refusal's record in the transcripts of `s`, which
+  began at 10:00, and of `f`, forked from it at 11:00: one refusal, of `s`.
+- accept `limit.extra-usage-off`: refusals that all state extra usage off for
+  `org_level_disabled`: the report says that every refusal stated it off, for
+  `org_level_disabled`.
+- accept `limit.extra-usage-on`: a refusal that states `isUsingOverage` true: the report
+  says that a refusal stated extra usage on, and that the transcripts do not show which
+  requests ran on it.
+
+## Context window
+
+- tier: kernel
+- means: the most tokens that one request may hold on a model, its input and its
+  response together, as Anthropic's table of models gives it; a response that reaches it
+  stops with `model_context_window_exceeded`. The context windows are a file in the
+  repository, beside the prices, with their source and the date they were read.
+- identity: the model.
+- not: a price; a limit or its cycle; `max_tokens`, the most tokens of a response's
+  output; what a request's input holds, its input total.
+- avoid: window or context, alone; context limit, or limit, for it; context length.
+- home: none yet.
+- operations: none yet.
+
 ## Derived terms
 
 | Term | Definition | Home |
@@ -277,6 +348,15 @@ names what it must not hold.
 | session length | a session's requests, the time from its first to its last request, and its largest input total | the view `session_lengths` |
 | span | the times of the first and last requests that the store holds, and the runs that read them | the view `span` |
 | day, hour, weekday | of a request's time, in the time zone the command is given, the machine's by default | the view `calendar` |
+| estimated spend | of a request, its spend with an unknown output counted at the mean known output of its model in the store, or as none when its model has none; unknown without a price, as its spend is | none yet |
+| hit | the refusals of one limit that name one reset: its first refusal, its reset, its refusals, sessions and threads, and the states of extra usage they state | none yet |
+| time blocked | the length of a union of spans, overlaps counted once: of a hit, the span from its first refusal to its reset; of a session, for each hit that refused it, the span from its first refusal in that hit to the hit's reset; of a cycle of a limit, the spans of that limit's hits within it; of a day, a calendar week from Monday, a calendar month or a billing period, in the time zone the command is given, the spans of all hits within it. A billing period is a month of the account's billing, beginning at midnight on the day of the month given to the command, or on the month's last day when the month is shorter, and ending where the next begins; none without that day | none yet |
+| cycle | of the limit `seven_day` or `five_hour`, once a refusal names a reset of it, a span of time in which the limit counts what requests use, ended by a reset. For `seven_day`: the seven days that end at a named reset, or at a whole number of weeks before the next named reset, never beginning before the named reset before it; after the latest, at a whole number of weeks after it. For `five_hour`: the five hours that end at a named reset; between those, five hours from the first request at or after the end of the cycle before, cut short where a cycle that ends at a named reset begins | none yet |
+| allowance | of a limit, what a cycle allows, estimated in list-price dollars: the median, the mean of the two middle ones when they are even in number, of the amounts of its hits whose first refusal lies in one of its cycles, each the estimated spend of that cycle's requests before that refusal; with the hits it rests on, and the lowest and highest amounts over it; none without such a hit. It assumes that the store's requests count against one account's limits and are all that those limits count, that a limit weighs models and tokens as list prices do, and that it did not change over the store's span | none yet |
+| estimated share | of a request, for a limit with an allowance, the estimated spend of the requests of its cycle before it, over the allowance: an estimate of how much of the limit was used when the request was sent | none yet |
+| fill | of a request, its input total over its model's context window; unknown for a model without one | none yet |
+| active time | of a request, the time since the account's previous request, of any session or thread, when it is at most five minutes, the shorter lifetime of a cache write, else none; of a set of requests, the sum of theirs | none yet |
+| band | for each floor of 50, 70, 80, 90, 95, 97, 98 and 99%, the requests whose estimated share of a limit, or whose fill, is at or above it: their count, their spend as spend sums it, their active time and their sessions; a floor that no request reaches holds none | none yet |
 
 - accept `language.last-file`: a thread whose first response reads `src/a.py` and
   whose second runs a command: the first request's language `none`, the second's and
@@ -293,6 +373,65 @@ names what it must not hold.
   the actual cache spend less the cheaper of the two replays, and never below zero.
 - accept `session-length.filter`: sessions of $1 and $60 at list price: the filter "more
   than $50" keeps the second, and every breakdown under it counts only its requests.
+- accept `hit.one-reset`: refusals of `five_hour` naming the reset 21:30, in `s` at 20:45
+  and 20:46 and in `t`, which holds no request, at 20:47: one hit, its first refusal at
+  20:45, three refusals in two sessions; time blocked 45 minutes, of `s` 45 and of `t`
+  43.
+- accept `blocked.by-day`: a hit whose first refusal is at 2026-11-21T20:00Z and whose
+  reset is at 2026-11-22T08:00Z, in the time zone UTC: 4 hours blocked on 2026-11-21 and
+  8 on 2026-11-22.
+- accept `blocked.overlap`: hits of `five_hour` from 10:00 to 12:00 and of `seven_day`
+  from 11:00 to 15:00 of one day, each refusing `s` first: 5 hours blocked that day, and
+  5 of `s`.
+- accept `blocked.by-cycle`: requests at 2026-11-10T17:00Z, 2026-11-21T19:00Z and
+  2026-11-25T12:00Z; a hit of `five_hour` from 2026-11-10T20:45Z to its reset at 21:30,
+  and one of `seven_day` from 2026-11-21T20:00Z to its reset at 2026-11-22T08:00Z: 45
+  minutes blocked in the five-hour cycle from 16:30 to 21:30, and none in the weekly
+  cycle that holds it; 12 hours in the weekly cycle from 2026-11-15T08:00Z to
+  2026-11-22T08:00Z, none in the five-hour cycle begun at 2026-11-21T19:00Z, and none
+  in the next weekly cycle.
+- accept `blocked.billing-period`: a hit of `seven_day` from 2026-11-29T20:00Z to its
+  reset at 2026-11-30T08:00Z, in the time zone UTC, with the billing day 31: 4 hours
+  blocked in the billing period begun on 2026-10-31 and 8 in that begun on 2026-11-30,
+  the last day of November, which ends at 2026-12-31; without a billing day, no billing
+  period.
+- accept `cycle.five-hour-chain`: requests at 09:10, 13:00, 14:20 and 20:00, and a
+  refusal of `five_hour` at 23:00 naming the reset 01:00: cycles of `five_hour` from
+  09:10 to 14:10, from 14:20 to 19:20 and from 20:00 to 01:00.
+- accept `cycle.five-hour-reset`: the same requests and a refusal of `five_hour` at 15:00
+  naming the reset 18:00: cycles from 09:10 to 13:00, from 13:00 to 18:00 and from 20:00
+  to 01:00.
+- reject `cycle.five-hour-plain`: with that refusal, a cycle from 09:10 to 14:10.
+- accept `cycle.weekly`: a refusal of `seven_day` naming the reset 2026-11-22T08:00Z, and
+  requests at 2026-11-04T12:00Z and 2026-11-25T12:00Z: the first in the cycle from
+  2026-11-01T08:00Z to 2026-11-08T08:00Z, the second in the cycle from 2026-11-22T08:00Z
+  to 2026-11-29T08:00Z.
+- reject `cycle.calendar-week`: the first request in a cycle that begins on Monday
+  2026-11-02.
+- accept `estimated-spend.unknown-output`: two requests on `claude-opus-5-5` with outputs
+  of 1,000 and 3,000 tokens, and a third of input total 0 whose output is unknown: the
+  third's estimated spend $0.04, 2,000 tokens at $20 per million.
+- accept `allowance.median`: hits of `seven_day` whose cycles' estimated spend before
+  their first refusals was $2,400, $2,700 and $2,800: allowance $2,700, resting on three
+  hits, the lowest 89% of it and the highest 104%.
+- accept `allowance.none`: requests and no refusal of `five_hour`: no cycle, allowance or
+  estimated share of `five_hour`, which the report says.
+- accept `estimated-share.before`: an allowance of `seven_day` of $100 and a cycle whose
+  requests spend $30, $50 and $15 in turn: their estimated shares 0%, 30% and 80%.
+- reject `estimated-share.after`: estimated shares of 30%, 80% and 95%.
+- accept `band.at-or-above`: requests at estimated shares of `seven_day` of 45%, 72%,
+  91% and 99%: the band of 50% holds three, that of 90% two and that of 99% one.
+- accept `band.filter`: the filter "estimated share of `seven_day` at least 90%" keeps
+  the requests at 91% and 99%, and every breakdown under it counts only them.
+- accept `fill.window`: a request on `claude-opus-5-5` of input total 900,000 tokens and
+  one on `claude-haiku-4-5` of 180,000: each fills 90%.
+- accept `fill.unknown-model`: a request on a model without a context window: its fill
+  unknown, in no band of fill, and counted apart.
+- accept `active-time.account`: requests at 10:00 in the main thread, at 10:01 in the
+  agents `a` and `b`, at 10:03 in `a` and `b`, and at 10:20 in the main thread: active
+  time 3 minutes.
+- reject `active-time.per-thread`: 4 minutes, the sum of each thread's pauses of at most
+  five minutes.
 
 ## Format
 

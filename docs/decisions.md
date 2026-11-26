@@ -6,8 +6,9 @@ defined in `docs/concepts.md`.
 ## What it is for
 
 It reads the transcripts that Claude Code writes on this machine and answers, for one
-person: where did the tokens go, what fills the context and why, and what change would
-spend fewer tokens for the same work. The reader is the owner; the decisions it serves
+person: where did the tokens go, how close did the account come to its usage limits,
+what fills the context and why, and what change would spend fewer tokens for the same
+work. The reader is the owner; the decisions it serves
 are which settings, effort levels, models, agents, tools, servers, skills and
 instruction files to change.
 
@@ -35,8 +36,9 @@ is lost to the store, so runs should come more often than Claude Code's
 - R4. The store holds no text from a transcript: no prompt, file, instruction, command,
   command output or model text. It holds identifiers, names, paths, sizes, counts, times
   and tokens, and labels: a session's title, an agent's description, a workflow agent's
-  label and phase. A command's program name and a URL's host are kept as a call's
-  target.
+  label and phase, a limit's kind, and the status of extra usage and the reason it is
+  off, as a refusal states them. A command's program name and a URL's host are kept as a
+  call's target.
 - R5. Spend is in US dollars at list price, from `prices.toml`, whose rows give their
   source and date. A model without a row has an unknown spend, never zero; a request
   whose output its transcript never gave, as in most responses of Claude Code before
@@ -63,12 +65,14 @@ is lost to the store, so runs should come more often than Claude Code's
 ## Scope
 
 In: the transcripts of Claude Code under the Claude directory, main threads, subagents'
-and workflows' agents; subagents' meta files and workflows' journals.
+and workflows' agents; subagents' meta files and workflows' journals; the refusals of
+usage limits that the transcripts record.
 
-Out, until a plan brings them in: what fills the context, which plan 002 brings; the
+Out, until a plan brings them in: what fills the context, which plan 003 brings; the
 desktop app's own session files; Codex and other tools; copies of transcripts; prices
-fetched online; Anthropic's usage and cost reports; hooks' runs as such; API errors and
-retries; which language server answered an LSP call, beyond its language.
+fetched online; Anthropic's usage and cost reports; hooks' runs as such; API errors other
+than refusals, and retries; agents' cache-state files; which language server answered an
+LSP call, beyond its language.
 
 ## Open questions
 
