@@ -124,6 +124,9 @@ def collect(
 
 def rebuild(data: Path, *, zone: str | None = None) -> Path:
     """Build the latest run's report again from the whole store, as after a change of the code."""
+    if not run_folders(data):
+        message = f"no run in {data / 'runs'}"
+        raise FileNotFoundError(message)
     with locked(data), store.connect(data, zone=zone) as connection:
         latest = run_folders(data)[-1]
         (latest / REPORT).write_text(report.render(connection), encoding="utf-8")
